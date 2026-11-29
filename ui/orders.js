@@ -36,8 +36,12 @@
   root.innerHTML = `
 <style>
 #ko{position:fixed;inset:0;z-index:2147483000;background:#f4f6f8;font:13px/1.35 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d2a33;display:flex;flex-direction:column}
-#ko header{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#062633;color:#fff;flex-wrap:wrap}
-#ko header b{font-size:15px;margin-right:4px}
+#ko header{display:flex;gap:6px;align-items:center;padding:8px 12px;background:#062633;color:#fff;flex-wrap:wrap}
+#ko nav.top{display:flex;gap:4px;padding:6px 12px 0;background:#0b1a22}
+#ko nav.top a{color:#cfe0e8;text-decoration:none;padding:7px 18px;border-radius:6px 6px 0 0;font-weight:600;background:#1b3340}
+#ko nav.top a:hover{background:#24475a;color:#fff}
+#ko nav.top a.on{background:#062633;color:#fff;box-shadow:inset 0 3px 0 #2e9a6b}
+#ko header .sep{margin-left:10px;color:#9fb6c1}
 #ko .tabs{display:flex;gap:2px;margin-right:10px}
 #ko .tabs a{background:#24475a;color:#fff;border-radius:4px 4px 0 0;padding:6px 14px;text-decoration:none}
 #ko .tabs a.on{background:#f4f6f8;color:#062633;font-weight:700}
@@ -73,18 +77,19 @@
 #ko .empty{padding:10px 12px;color:#888}
 </style>
 <div id="ko">
+ <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a class="on" href="index.html?tab=o">Aufträge</a></nav>
  <header>
-  <b>Keycoon</b>
-  <div class="tabs"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a class="on" href="index.html?tab=o">Aufträge</a></div>
   <input type="text" id="ko-q" placeholder="Suche: Auftrag, Name, Artikel …">
-  <span style="margin-left:6px">Markierte (<span id="ko-n">0</span>) schieben nach:</span>
-  <button class="mv4" data-to="4">→ In Versandvorbereitung</button>
-  <button class="mv5" data-to="5">→ Freigabe Versand</button>
-  <button class="mv51" data-to="5.1">→ B2B Adresse kontrollieren</button>
-  <span style="margin-left:6px">Versand:</span><span id="ko-shipbtns"></span>
-  <button class="sec" id="ko-none">Auswahl leeren</button>
-  <button class="sec" id="ko-undo">↶ Rückgängig</button>
-  <button class="sec" id="ko-reload">Neu laden</button>
+  <span class="sep">Markierte (<span id="ko-n">0</span>) →</span>
+  <button class="mv4" data-to="4">Versandvorbereitung</button>
+  <button class="mv5" data-to="5">Freigabe Versand</button>
+  <button class="mv51" data-to="5.1">B2B prüfen</button>
+  <span class="sep">Versand:</span><span id="ko-shipbtns"></span>
+  <span style="margin-left:auto;display:flex;gap:6px">
+   <button class="sec" id="ko-none">Auswahl leeren</button>
+   <button class="sec" id="ko-undo">↶ Rückgängig</button>
+   <button class="sec" id="ko-reload">⟳ Neu laden</button>
+  </span>
   <div class="chips" id="ko-chips"></div>
  </header>
  <div class="wrap" id="ko-wrap"></div>

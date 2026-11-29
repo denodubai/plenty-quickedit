@@ -29,7 +29,10 @@
 <style>
 #qe{position:fixed;inset:0;z-index:2147483000;background:#f4f6f8;font:13px/1.3 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d2a33;display:flex;flex-direction:column}
 #qe header{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#062633;color:#fff;flex-wrap:wrap}
-#qe header b{font-size:15px;margin-right:4px}
+#qe nav.top{display:flex;gap:4px;padding:6px 12px 0;background:#0b1a22}
+#qe nav.top a{color:#cfe0e8;text-decoration:none;padding:7px 18px;border-radius:6px 6px 0 0;font-weight:600;background:#1b3340}
+#qe nav.top a:hover{background:#24475a;color:#fff}
+#qe nav.top a.on{background:#062633;color:#fff;box-shadow:inset 0 3px 0 #2e9a6b}
 #qe .tabs{display:flex;gap:2px;margin-right:10px}
 #qe .tabs button{background:#24475a!important;border-radius:4px 4px 0 0!important;padding:6px 14px!important}
 #qe .tabs button.on{background:#f4f6f8!important;color:#062633!important;font-weight:700}
@@ -69,9 +72,8 @@
 #qe .log{position:absolute;bottom:30px;right:12px;width:430px;max-height:45vh;overflow:auto;background:#fff;border:1px solid #b9c4ca;border-radius:6px;padding:8px;font-size:12px;z-index:5;box-shadow:0 4px 18px rgba(0,0,0,.2)}
 </style>
 <div id="qe">
+ <nav class="top"><a id="qe-tp" class="on" href="#">Preise</a><a id="qe-tc" href="#">Eigenschaften</a><a href="index.html?tab=o">Aufträge</a></nav>
  <header>
-  <b>Keycoon</b>
-  <div class="tabs"><button id="qe-tp" class="on">Preise</button><button id="qe-tc">Eigenschaften</button><button id="qe-to" onclick="location.href='index.html?tab=o'">Aufträge</button></div>
   <input type="text" id="qe-q" placeholder="Suche: Nummer, Name … (Komma = mehrere)">
   <label><input type="checkbox" id="qe-act" checked> nur aktive</label>
   <label><input type="checkbox" id="qe-stk"> nur mit Bestand</label>
@@ -499,7 +501,7 @@
     root.querySelector('.only-c').style.display = t === 'c' ? 'contents' : 'none';
     render();
   }
-  $('#qe-tp').onclick = () => setTab('p'); $('#qe-tc').onclick = () => setTab('c');
+  $('#qe-tp').onclick = e => { e.preventDefault(); setTab('p'); }; $('#qe-tc').onclick = e => { e.preventDefault(); setTab('c'); };
 
   let tmr; $('#qe-q').oninput = () => { clearTimeout(tmr); tmr = setTimeout(render, 250); };
   $('#qe-act').onchange = render; $('#qe-stk').onchange = render; $('#qe-gap').onchange = render;
