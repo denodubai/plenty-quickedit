@@ -213,11 +213,13 @@
     return { e, w };
   }
   // Notizen (Kundenhinweis aus WooCommerce etc. = Plenty-Notizen am Auftrag)
+  // reine USt-ID-Notiz (z. B. „USt-IdNr.: DE331067297“) – bei Lieferung in DE unwichtig
+  const isVatNote = t => { t = String(t || '').replace(/<[^>]+>/g, ' ').trim(); return t.length < 70 && /(ust|vat|umsatzsteuer|steuer-?nr|tax)/i.test(t) && /[A-Z]{2}\s?[0-9A-Z]{8,12}/.test(t); };
   async function loadNotes() {
     const todo = ORDERS.filter(o => !o._notesLoaded);
     for (let i = 0; i < todo.length; i += 8) {
       await Promise.all(todo.slice(i, i + 8).map(async o => {
-        try { const j = await api('/rest/comments/order/' + o.id); o._notes = (Array.isArray(j) ? j : j.entries || []).filter(c => !c.userId && String(c.text || '').trim() && !/^Retourensendung angemeldet/i.test(c.text)); } catch (e) { o._notes = []; }
+        try { const j = await api('/rest/comments/order/' + o.id); o._notes = (Array.isArray(j) ? j : j.entries || []).filter(c => !c.userId && String(c.text || '').trim() && !/^Retourensendung angemeldet/i.test(c.text) && !(!o._abroad && isVatNote(c.text))); } catch (e) { o._notes = []; }
         o._notesLoaded = true;
       }));
     }
