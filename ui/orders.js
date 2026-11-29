@@ -37,11 +37,11 @@
   root.innerHTML = `
 <style>
 #ko{position:fixed;inset:0;z-index:2147483000;background:#f4f6f8;font:13px/1.35 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d2a33;display:flex;flex-direction:column}
-#ko header{display:flex;gap:6px;align-items:center;padding:8px 12px;background:#062633;color:#fff;flex-wrap:wrap}
-#ko nav.top{display:flex;gap:4px;padding:6px 12px 0;background:#0b1a22}
+#ko header{display:flex;gap:6px;align-items:center;padding:8px 12px;background:#173f52;color:#fff;flex-wrap:wrap}
+#ko nav.top{display:flex;gap:4px;padding:6px 12px 0;background:#102a36}
 #ko nav.top a{color:#cfe0e8;text-decoration:none;padding:7px 18px;border-radius:6px 6px 0 0;font-weight:600;background:#1b3340}
 #ko nav.top a:hover{background:#24475a;color:#fff}
-#ko nav.top a.on{background:#062633;color:#fff;box-shadow:inset 0 3px 0 #2e9a6b}
+#ko nav.top a.on{background:#173f52;color:#fff;box-shadow:inset 0 3px 0 #2e9a6b}
 #ko header .sep{margin-left:10px;color:#9fb6c1}
 #ko .tabs{display:flex;gap:2px;margin-right:10px}
 #ko .tabs a{background:#24475a;color:#fff;border-radius:4px 4px 0 0;padding:6px 14px;text-decoration:none}
@@ -52,7 +52,8 @@
 #ko button.mv5{background:#2e9a6b}#ko button.mv51{background:#d68a00}#ko button.mv4{background:#2e7d9a}
 #ko button:disabled{opacity:.45;cursor:default}
 #ko .chips{flex-basis:100%;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-#ko .chips button{background:#24475a;padding:4px 9px}#ko .chips button.on{background:#2e9a6b;font-weight:700}
+#ko .chips button{background:#2b5569;padding:4px 9px}#ko .chips button.on{background:#2e9a6b;font-weight:700}
+#ko .chips button[data-g=Alle]{font-size:15px;font-weight:800;padding:6px 16px;border:2px solid #5fd39e}
 #ko .wrap{flex:1;overflow:auto;padding:10px 12px 30px}
 #ko .blk{background:#fff;border-radius:6px;margin-bottom:16px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
 #ko .blk>h2{margin:0;padding:9px 12px;font-size:15px;color:#fff;border-radius:6px 6px 0 0;display:flex;gap:10px;align-items:center;cursor:pointer}
@@ -216,15 +217,34 @@
   // Notizen (Kundenhinweis aus WooCommerce etc. = Plenty-Notizen am Auftrag)
   // reine USt-ID-Notiz (z. B. „USt-IdNr.: DE331067297“) – bei Lieferung in DE unwichtig
   const isVatNote = t => { t = String(t || '').replace(/<[^>]+>/g, ' ').trim(); return t.length < 70 && /(ust|vat|umsatzsteuer|steuer-?nr|tax)/i.test(t) && /[A-Z]{2}\s?[0-9A-Z]{8,12}/.test(t); };
+  let NOTECACHE = {}; try { NOTECACHE = JSON.parse(localStorage.koNotes || '{}'); } catch (e) {}
   async function loadNotes() {
-    const todo = ORDERS.filter(o => !o._notesLoaded);
-    for (let i = 0; i < todo.length; i += 8) {
-      await Promise.all(todo.slice(i, i + 8).map(async o => {
-        try { const j = await api('/rest/comments/order/' + o.id); o._notes = (Array.isArray(j) ? j : j.entries || []).filter(c => !c.userId && String(c.text || '').trim() && !/^Retourensendung angemeldet/i.test(c.text) && !(!o._abroad && isVatNote(c.text))); } catch (e) { o._notes = []; }
-        o._notesLoaded = true;
-      }));
-    }
-    if (ORDERS.some(o => o._notes && o._notes.length)) { buildChips(); render(); }
+    const keep = c => !c.userId && String(c.text || '').trim() && !/^Retourensendung angemeldet/i.test(c.text);
+    const apply = (o, list) => { o._notes = (list || []).filter(c => keep(c) && !(!o._abroad && isVatNote(c.text))); };
+    // Amazon/Otto: dort gibt es keine Kundenhinweise → nicht abfragen
+    const todo = ORDERS.filter(o => !o._notesLoaded && !/amazon|otto/i.test(o._ref));
+    // sofort aus dem Zwischenspeicher anzeigen
+    let shown = false;
+    todo.forEach(o => { if (NOTECACHE[o.id]) { apply(o, NOTECACHE[o.id]); shown = true; } });
+    if (shown) { buildChips(); render(); }
+    // Shop-Aufträge zuerst, dann parallel (12 gleichzeitig)
+    todo.sort((a, b) => (/woo|shop|mandant/i.test(b._ref) ? 1 : 0) - (/woo|shop|mandant/i.test(a._ref) ? 1 : 0));
+    let idx = 0, changed = false;
+    const worker = async () => {
+      while (idx < todo.length) {
+        const o = todo[idx++];
+        try {
+          const j = await api('/rest/comments/order/' + o.id);
+          const list = (Array.isArray(j) ? j : j.entries || []).filter(keep).map(c => ({ text: c.text, userId: c.userId }));
+          const before = JSON.stringify(o._notes || []);
+          apply(o, list); NOTECACHE[o.id] = list; o._notesLoaded = true;
+          if (JSON.stringify(o._notes) !== before) changed = true;
+        } catch (e) { o._notesLoaded = true; }
+      }
+    };
+    await Promise.all(Array.from({ length: 12 }, worker));
+    try { const ids = new Set(ORDERS.map(o => String(o.id))); Object.keys(NOTECACHE).forEach(k => { if (!ids.has(k)) delete NOTECACHE[k]; }); localStorage.koNotes = JSON.stringify(NOTECACHE); } catch (e) {}
+    if (changed) { buildChips(); render(); }
   }
   const noteHtml = o => (o._notes || []).map(c => `<div class="note${c.userId ? ' int' : ''}"><b>${c.userId ? '🗒 Interne Notiz' : '📝 Kundenhinweis'}:</b> ${esc(dec(String(c.text).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''))).replace(/\n+/g, '<br>')}</div>`).join('');
   function buildChips() {

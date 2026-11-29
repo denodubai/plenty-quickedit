@@ -28,11 +28,11 @@
   root.innerHTML = `
 <style>
 #qe{position:fixed;inset:0;z-index:2147483000;background:#f4f6f8;font:13px/1.3 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d2a33;display:flex;flex-direction:column}
-#qe header{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#062633;color:#fff;flex-wrap:wrap}
-#qe nav.top{display:flex;gap:4px;padding:6px 12px 0;background:#0b1a22}
+#qe header{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#173f52;color:#fff;flex-wrap:wrap}
+#qe nav.top{display:flex;gap:4px;padding:6px 12px 0;background:#102a36}
 #qe nav.top a{color:#cfe0e8;text-decoration:none;padding:7px 18px;border-radius:6px 6px 0 0;font-weight:600;background:#1b3340}
 #qe nav.top a:hover{background:#24475a;color:#fff}
-#qe nav.top a.on{background:#062633;color:#fff;box-shadow:inset 0 3px 0 #2e9a6b}
+#qe nav.top a.on{background:#173f52;color:#fff;box-shadow:inset 0 3px 0 #2e9a6b}
 #qe .tabs{display:flex;gap:2px;margin-right:10px}
 #qe .tabs button{background:#24475a!important;border-radius:4px 4px 0 0!important;padding:6px 14px!important}
 #qe .tabs button.on{background:#f4f6f8!important;color:#062633!important;font-weight:700}
