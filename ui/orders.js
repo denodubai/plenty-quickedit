@@ -97,9 +97,10 @@
   async function loadMeta() {
     if (Object.keys(REF).length) return;
     const [refs, pays, ships] = await Promise.all([api('/rest/orders/referrers'), api('/rest/payments/methods'), api('/rest/orders/shipping/presets')]);
-    (refs || []).forEach(r => REF[Number(r.id)] = r.name || r.backendName);
-    (pays || []).forEach(p => PAY[p.id] = p.name);
-    (ships.entries || ships || []).forEach(s => SHIP[s.id] = s.backendName);
+    const arr = x => Array.isArray(x) ? x : Array.isArray(x && x.entries) ? x.entries : Object.values(x || {});
+    arr(refs).forEach(r => REF[Number(r.id)] = r.name || r.backendName);
+    arr(pays).forEach(p => PAY[p.id] = p.name);
+    arr(ships).forEach(s => { if (s && s.id) SHIP[s.id] = s.backendName; });
   }
   async function loadGroups(vids) {
     const need = vids.filter(v => !(v in VGROUP));
