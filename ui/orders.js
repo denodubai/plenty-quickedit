@@ -158,7 +158,7 @@
 
   function extCell(o) {
     const ext = String(o._ext || '');
-    const amz = /amazon/i.test(o._ref) && /^\d{3}-\d{7}-\d{7}$/.test(ext);
+    const amz = o.statusId == 5.1 && /amazon/i.test(o._ref) && /^\d{3}-\d{7}-\d{7}$/.test(ext);
     if (!amz) return esc(ext.slice(0, 24));
     const b2b = /b2b/i.test(o._ref);
     return `<a class="ext${b2b ? ' b2b' : ''}" href="https://sellercentral.amazon.de/orders-v3/order/${esc(ext)}" target="_blank" rel="noopener" title="In Seller Central öffnen">${esc(ext)} ↗</a>`;
