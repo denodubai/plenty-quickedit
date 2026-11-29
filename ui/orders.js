@@ -25,6 +25,7 @@
     { id: 5, name: 'Freigabe Versand', color: '#2e9a6b' },
     { id: 5.1, name: 'B2B-Aufträge Adresse kontrollieren', color: '#d68a00' },
     { id: 4, name: 'In Versandvorbereitung', color: '#2e7d9a' },
+    { id: 6.1, name: 'Fehler im Prozess', color: '#c00000' },
   ];
   // Produktgruppe aus Eigenschaft 37 (Kaufland.at-Kategorie)
   const GROUPS = { 41: 'Feuerfeste Unterlagen', 40: 'Drucker Filamente', 32: 'Dokumententaschen', 75: 'Schilder',
@@ -81,6 +82,7 @@
 #ko .modal .cnt{float:right;color:#999}
 #ko .modal .act{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
 #ko .modal .msg{margin-top:8px;font-weight:600}
+#ko button.doc{padding:2px 4px;margin-right:2px;background:#eef3f6;font-size:15px;line-height:1}#ko button.doc:hover{background:#d5e3ea}#ko button.doc.busy{background:#fff6c7}#ko button.doc.err{background:#ffd6d6}
 #ko .red{color:#c00000!important;font-weight:700}
 #ko .it.ab{color:#b05a00;font-weight:600}
 #ko select.shp{padding:3px 4px;border:1px solid #b9c4ca;border-radius:4px;font:inherit;background:#fff}
@@ -145,7 +147,7 @@
   async function load() {
     info('Lade Aufträge …'); SEL.clear();
     await loadMeta();
-    ORDERS = await pages('/rest/orders?statusFrom=4&statusTo=5.1&itemsPerPage=250&with[]=addresses');
+    ORDERS = await pages('/rest/orders?statusFrom=4&statusTo=6.1&itemsPerPage=250&with[]=addresses');
     ORDERS = ORDERS.filter(o => BLOCKS.some(b => b.id == o.statusId));
     await loadGroups([...new Set(ORDERS.flatMap(o => o.orderItems.map(i => i.itemVariationId).filter(x => x > 0)))]);
     ORDERS.forEach(o => {
@@ -235,10 +237,10 @@
         if (!os.length) body = '<div class="empty">keine Aufträge</div>';
         else {
           const grs = ORDER.filter(g => os.some(o => o._grp === g));
-          body = `<table><thead><tr><th style="width:22px"><input type="checkbox" class="chk" data-all="${b.id}"></th><th>Auftrag</th><th>Extern</th><th>Lieferadresse</th><th>Betrag</th><th>Herkunft</th><th>Versand</th><th>Artikel</th></tr></thead><tbody>` +
+          body = `<table><thead><tr><th style="width:22px"><input type="checkbox" class="chk" data-all="${b.id}"></th><th>Auftrag</th><th>Extern</th><th>Lieferadresse</th><th>Betrag</th><th>Herkunft</th><th>Versand</th><th title="Rechnung / Lieferschein">Druck</th><th>Artikel</th></tr></thead><tbody>` +
             grs.map(g => {
               const list = os.filter(o => o._grp === g).sort((a, c) => String(a._date).localeCompare(String(c._date)));
-              return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="7">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
+              return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="8">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
                 list.map(o => `<tr class="o${SEL.has(o.id) ? ' sel' : ''}${o._err.e.length ? ' bad' : ''}" data-id="${o.id}"><td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>
                   <td class="nw"><b>${o.id}</b></td>
                   <td class="nw">${extCell(o)}</td>
@@ -246,6 +248,7 @@
                   <td class="r">${eur(o._sum)}</td>
                   <td class="nw">${esc(o._ref)}${o._invoice ? '<div class="red">Rechnung</div>' : ''}</td>
                   <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select></td>
+                  <td class="nw"><button class="doc" data-doc="invoice" title="Rechnung öffnen/erstellen">🧾</button><button class="doc" data-doc="delivery_note" title="Lieferschein öffnen/erstellen">📄</button></td>
                   <td>${o._items.map(itemLine).join('')}</td></tr>`).join('');
             }).join('') + '</tbody></table>';
         }
@@ -275,6 +278,7 @@
         lastClick = idx; count();
       };
     });
+    root.querySelectorAll('button.doc').forEach(b => b.onclick = e => { e.stopPropagation(); openDoc(+b.closest('tr').dataset.id, b.dataset.doc, b); });
     root.querySelectorAll('button.ed').forEach(b => b.onclick = e => { e.stopPropagation(); editAddr(ORDERS.find(o => o.id == b.closest('tr').dataset.id)); });
     root.querySelectorAll('select.shp').forEach(sel => { sel.onclick = e => e.stopPropagation(); sel.onchange = () => setShip(+sel.closest('tr').dataset.id, sel.value, sel); });
     root.querySelectorAll('input[data-grp]').forEach(cb => cb.onchange = () => {
@@ -290,6 +294,34 @@
     root.querySelectorAll('h2[data-fold]').forEach(h => h.onclick = () => { const k = h.dataset.fold; FOLD[k] = !FOLD[k]; try { localStorage.koFold = JSON.stringify(FOLD); } catch (e) {} render(); });
   }
 
+  // Rechnung / Lieferschein: vorhandenes Dokument öffnen, sonst in Plenty erzeugen und öffnen
+  async function findDoc(id, type) {
+    const j = await api('/rest/orders/documents/find?orderId=' + id + '&type=' + type);
+    return (j.entries || []).filter(d => d.type === type).sort((a, b) => b.id - a.id)[0];
+  }
+  async function openDoc(id, type, btn) {
+    const label = type === 'invoice' ? 'Rechnung' : 'Lieferschein';
+    const w = window.open('', '_blank');
+    if (w) w.document.write('<p style="font:16px sans-serif;padding:20px">' + label + ' ' + id + ' wird geladen …</p>');
+    btn.className = 'doc busy';
+    try {
+      let d = await findDoc(id, type);
+      if (!d) {
+        const o = ORDERS.find(x => x.id == id);
+        if (type === 'invoice' && o && /amazon/i.test(o._ref) && !confirm(`Amazon-Auftrag ${id}: Plenty-Rechnung erzeugen?`)) { if (w) w.close(); btn.className = 'doc'; return; }
+        stat(`${label} für ${id} wird erstellt …`);
+        await api('/rest/orders/' + id + '/documents/' + type, { method: 'POST', body: '{}' });
+        for (let i = 0; i < 20 && !(d && d.status !== 'pending'); i++) { await new Promise(r => setTimeout(r, 1000)); d = await findDoc(id, type); }
+        if (!d) throw new Error(label + ' wurde nicht erstellt');
+      }
+      const r = await fetch('/rest/documents/' + d.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
+      if (!r.ok) throw new Error('Download ' + r.status);
+      const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: 'application/pdf' }));
+      if (w) w.location.href = url; else window.open(url, '_blank');
+      btn.className = 'doc'; btn.title = label + ' ' + (d.numberWithPrefix || '') + ' öffnen';
+      stat(`✔ ${label} ${d.numberWithPrefix || ''} für ${id} geöffnet`);
+    } catch (e) { if (w) w.close(); btn.className = 'doc err'; stat(`✖ ${label} ${id}: ${e.message}`); }
+  }
   function editAddr(o) {
     if (!o) return;
     const a = o._dA || {};
