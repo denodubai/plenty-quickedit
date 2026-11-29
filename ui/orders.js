@@ -58,6 +58,7 @@
 #ko tr.o:hover td{background:#f3f9fc}#ko tr.o.sel td{background:#e3f1ff}
 #ko td.r{text-align:right;white-space:nowrap}#ko td.nw{white-space:nowrap}
 #ko .it{color:#33505e;font-size:12px;line-height:1.25;white-space:nowrap;max-width:560px;overflow:hidden;text-overflow:ellipsis}
+#ko a.ext{color:#2e7d9a;text-decoration:none}#ko a.ext:hover{text-decoration:underline}#ko a.ext.b2b{color:#b05a00;font-weight:700}
 #ko .it.ab{color:#b05a00;font-weight:600}
 #ko select.shp{padding:3px 4px;border:1px solid #b9c4ca;border-radius:4px;font:inherit;background:#fff}
 #ko select.shp.wp{background:#fff3c4;border-color:#d6b43a}
@@ -141,7 +142,7 @@
       o._sum = am.invoiceTotal ?? am.grossTotal ?? 0;
       o._qty = its.reduce((s, i) => s + Number(i.quantity || 0), 0);
       o._date = ((o.dates || []).find(d => d.typeId == 2) || {}).date || o.createdAt;
-      o._items = o.orderItems.filter(i => i.typeId !== 6);
+      o._items = o.orderItems.filter(i => i.typeId !== 6 && !(i.itemVariationId > 0 ? false : (/^\s*(discount|rabatt|coupon|gutschein)/i.test(dec(i.orderItemName)) || [4, 5, 7].includes(i.typeId) || ((i.amounts || [])[0] || {}).priceGross < 0)));
       o._txt = [o.id, o._ext, o._name, o._addr, o._ref, ...o._items.map(i => i.orderItemName)].join(' ').toLowerCase();
     });
     buildChips(); buildShipBtns(); render(); count();
@@ -155,6 +156,13 @@
     $('#ko-chips').querySelectorAll('button').forEach(b => b.onclick = () => { CHIP = b.dataset.g; buildChips(); render(); });
   }
 
+  function extCell(o) {
+    const ext = String(o._ext || '');
+    const amz = /amazon/i.test(o._ref) && /^\d{3}-\d{7}-\d{7}$/.test(ext);
+    if (!amz) return esc(ext.slice(0, 24));
+    const b2b = /b2b/i.test(o._ref);
+    return `<a class="ext${b2b ? ' b2b' : ''}" href="https://sellercentral.amazon.de/orders-v3/order/${esc(ext)}" target="_blank" rel="noopener" title="In Seller Central öffnen">${esc(ext)} ↗</a>`;
+  }
   function itemLine(i) {
     const n = dec(i.orderItemName).replace(/^\[[^\]]*\]/, '');
     const nr = ((i.orderItemName || '').match(/^\[([^\]]*)\]/) || [])[1] || '';
@@ -175,13 +183,14 @@
         if (!os.length) body = '<div class="empty">keine Aufträge</div>';
         else {
           const grs = ORDER.filter(g => os.some(o => o._grp === g));
-          body = `<table><thead><tr><th style="width:22px"><input type="checkbox" class="chk" data-all="${b.id}"></th><th>Datum</th><th>Auftrag</th><th>Lieferadresse</th><th>Betrag</th><th>Herkunft</th><th>Versand</th><th>Artikel</th></tr></thead><tbody>` +
+          body = `<table><thead><tr><th style="width:22px"><input type="checkbox" class="chk" data-all="${b.id}"></th><th>Datum</th><th>Auftrag</th><th>Extern</th><th>Lieferadresse</th><th>Betrag</th><th>Herkunft</th><th>Versand</th><th>Artikel</th></tr></thead><tbody>` +
             grs.map(g => {
               const list = os.filter(o => o._grp === g).sort((a, c) => String(a._date).localeCompare(String(c._date)));
-              return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="7">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
+              return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="8">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
                 list.map(o => `<tr class="o${SEL.has(o.id) ? ' sel' : ''}" data-id="${o.id}"><td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>
                   <td class="nw">${esc(String(o._date).slice(0, 10).split('-').reverse().join('.'))} ${esc(String(o._date).slice(11, 16))}</td>
                   <td class="nw"><b>${o.id}</b></td>
+                  <td class="nw">${extCell(o)}</td>
                   <td><b style="font-weight:600">${esc(o._name)}</b><div class="it${o._abroad ? ' ab' : ''}">${esc(o._addr)}</div>${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}</td>
                   <td class="r">${eur(o._sum)}</td>
                   <td class="nw">${esc(o._ref)}</td>
