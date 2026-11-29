@@ -84,6 +84,12 @@
 #ko .modal .msg{margin-top:8px;font-weight:600}
 #ko button.doc{padding:2px 4px;margin-right:2px;background:#eef3f6;font-size:15px;line-height:1}#ko button.doc:hover{background:#d5e3ea}#ko button.doc.busy{background:#fff6c7}#ko button.doc.err{background:#ffd6d6}
 #ko a.oid{font-weight:700;color:#1d2a33;text-decoration:none;border-bottom:1px dotted #2e7d9a}#ko a.oid:hover{color:#2e7d9a}
+#ko .modal .box.pdf{width:min(1000px,94vw);height:92vh;display:flex;flex-direction:column;padding:12px 16px}
+#ko .modal .box.pdf .ph{display:flex;align-items:center;gap:12px;margin-bottom:8px}#ko .modal .box.pdf h3{margin:0}
+#ko .modal .box.pdf .pst{color:#666;font-weight:600}
+#ko .modal .box.pdf iframe{flex:1;border:1px solid #d5dde1;border-radius:4px;width:100%}
+#ko a.btnl{padding:6px 11px;border-radius:4px;background:#45606d;color:#fff;text-decoration:none}
+#ko button.doc.has{background:#d9f5df}
 #ko .red{color:#c00000!important;font-weight:700}
 #ko .it.ab{color:#b05a00;font-weight:600}
 #ko select.shp{padding:3px 4px;border:1px solid #b9c4ca;border-radius:4px;font:inherit;background:#fff}
@@ -243,7 +249,7 @@
               const list = os.filter(o => o._grp === g).sort((a, c) => String(a._date).localeCompare(String(c._date)));
               return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="8">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
                 list.map(o => `<tr class="o${SEL.has(o.id) ? ' sel' : ''}${o._err.e.length ? ' bad' : ''}" data-id="${o.id}"><td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>
-                  <td class="nw"><a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener" title="Auftrag in Plenty öffnen">${o.id}</a></td>
+                  <td class="nw"><a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_top" title="Auftrag in Plenty öffnen">${o.id}</a></td>
                   <td class="nw">${extCell(o)}</td>
                   <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}<div style="font-weight:600">${esc(o._name)}</div><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}</td>
                   <td class="r">${eur(o._sum)}</td>
@@ -300,28 +306,43 @@
     const j = await api('/rest/orders/documents/find?orderId=' + id + '&type=' + type);
     return (j.entries || []).filter(d => d.type === type).sort((a, b) => b.id - a.id)[0];
   }
+  function pdfModal(title) {
+    const m = document.createElement('div'); m.className = 'modal';
+    m.innerHTML = `<div class="box pdf"><div class="ph"><h3>${esc(title)}</h3><span class="pst">wird geladen …</span><span style="margin-left:auto;display:flex;gap:8px"><button data-p disabled>🖨 Drucken</button><a data-dl class="btnl" style="display:none">⬇ Download</a><button class="sec" data-x>✕ Schließen</button></span></div><iframe></iframe></div>`;
+    root.querySelector('#ko').appendChild(m);
+    m.querySelector('[data-x]').onclick = () => m.remove();
+    m.onclick = e => { if (e.target === m) m.remove(); };
+    return m;
+  }
   async function openDoc(id, type, btn) {
     const label = type === 'invoice' ? 'Rechnung' : 'Lieferschein';
-    const w = window.open('', '_blank');
-    if (w) w.document.write('<p style="font:16px sans-serif;padding:20px">' + label + ' ' + id + ' wird geladen …</p>');
+    const o = ORDERS.find(x => x.id == id);
     btn.className = 'doc busy';
+    let m = null;
     try {
       let d = await findDoc(id, type);
-      if (!d) {
-        const o = ORDERS.find(x => x.id == id);
-        if (type === 'invoice' && o && /amazon/i.test(o._ref) && !confirm(`Amazon-Auftrag ${id}: Plenty-Rechnung erzeugen?`)) { if (w) w.close(); btn.className = 'doc'; return; }
-        stat(`${label} für ${id} wird erstellt …`);
-        await api('/rest/orders/' + id + '/documents/' + type, { method: 'POST', body: '{}' });
-        for (let i = 0; i < 20 && !(d && d.status !== 'pending'); i++) { await new Promise(r => setTimeout(r, 1000)); d = await findDoc(id, type); }
-        if (!d) throw new Error(label + ' wurde nicht erstellt');
+      if (!d && type === 'invoice' && o && /amazon/i.test(o._ref) && !confirm(`Amazon-Auftrag ${id}: Plenty-Rechnung erzeugen?`)) { btn.className = 'doc'; return; }
+      m = pdfModal(`${label} · Auftrag ${id}`);
+      const st = t => m.querySelector('.pst').textContent = t;
+      if (!d || d.status === 'pending') {
+        if (!d) { st('wird in Plenty erstellt …'); await api('/rest/orders/' + id + '/documents/' + type + '/generate', { method: 'POST', body: '{}' }); }
+        for (let i = 0; i < 30 && !(d && d.status === 'done'); i++) { await new Promise(r => setTimeout(r, 1000)); d = await findDoc(id, type); st('wird erstellt … ' + (i + 1) + ' s'); }
+        if (!d || d.status !== 'done') throw new Error(label + ' wurde nicht fertig erstellt' + (d ? ' (Status ' + d.status + ')' : ''));
       }
       const r = await fetch('/rest/documents/' + d.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
       if (!r.ok) throw new Error('Download ' + r.status);
       const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: 'application/pdf' }));
-      if (w) w.location.href = url; else window.open(url, '_blank');
-      btn.className = 'doc'; btn.title = label + ' ' + (d.numberWithPrefix || '') + ' öffnen';
-      stat(`✔ ${label} ${d.numberWithPrefix || ''} für ${id} geöffnet`);
-    } catch (e) { if (w) w.close(); btn.className = 'doc err'; stat(`✖ ${label} ${id}: ${e.message}`); }
+      const fr = m.querySelector('iframe'); fr.src = url;
+      st(d.numberWithPrefix ? 'Nr. ' + d.numberWithPrefix : '');
+      const pb = m.querySelector('[data-p]'); pb.disabled = false;
+      pb.onclick = () => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { window.open(url, '_blank'); } };
+      const dl = m.querySelector('[data-dl]'); dl.href = url; dl.download = `${type === 'invoice' ? 'Rechnung' : 'Lieferschein'}_${id}.pdf`; dl.style.display = '';
+      btn.className = 'doc has'; btn.title = label + ' ' + (d.numberWithPrefix || '') + ' öffnen';
+      stat(`✔ ${label} ${d.numberWithPrefix || ''} für ${id}`);
+    } catch (e) {
+      btn.className = 'doc err'; stat(`✖ ${label} ${id}: ${e.message}`);
+      if (m) { m.querySelector('.pst').textContent = '✖ ' + e.message; m.querySelector('.pst').style.color = '#c00000'; }
+    }
   }
   function editAddr(o) {
     if (!o) return;
