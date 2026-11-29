@@ -217,7 +217,7 @@
     const todo = ORDERS.filter(o => !o._notesLoaded);
     for (let i = 0; i < todo.length; i += 8) {
       await Promise.all(todo.slice(i, i + 8).map(async o => {
-        try { const j = await api('/rest/comments/order/' + o.id); o._notes = (Array.isArray(j) ? j : j.entries || []).filter(c => String(c.text || '').trim()); } catch (e) { o._notes = []; }
+        try { const j = await api('/rest/comments/order/' + o.id); o._notes = (Array.isArray(j) ? j : j.entries || []).filter(c => !c.userId && String(c.text || '').trim() && !/^Retourensendung angemeldet/i.test(c.text)); } catch (e) { o._notes = []; }
         o._notesLoaded = true;
       }));
     }
@@ -230,7 +230,7 @@
     $('#ko-chips').innerHTML = '<span>Gruppe:</span>' + ['Alle', ...ORDER.filter(g => cnt[g])].map(g =>
       `<button data-g="${esc(g)}" class="${g === CHIP ? 'on' : ''}">${esc(g)}${g === 'Alle' ? '' : ' (' + cnt[g] + ')'}</button>`).join('') +
       (nErr ? `<button data-g="ERROR" class="errchip${CHIP === 'ERROR' ? ' on' : ''}">⚠ ERROR Adresse (${nErr})</button>` : '') +
-      (nNote ? `<button data-g="NOTE" class="notechip${CHIP === 'NOTE' ? ' on' : ''}">📝 mit Notiz (${nNote})</button>` : '');
+      (nNote ? `<button data-g="NOTE" class="notechip${CHIP === 'NOTE' ? ' on' : ''}">📝 Kundenhinweis (${nNote})</button>` : '');
     $('#ko-chips').querySelectorAll('button').forEach(b => b.onclick = () => { CHIP = b.dataset.g; buildChips(); render(); });
   }
 
