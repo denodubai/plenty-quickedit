@@ -71,7 +71,7 @@
 <div id="qe">
  <header>
   <b>Keycoon</b>
-  <div class="tabs"><button id="qe-tp" class="on">Preise</button><button id="qe-tc">Eigenschaften</button></div>
+  <div class="tabs"><button id="qe-tp" class="on">Preise</button><button id="qe-tc">Eigenschaften</button><button id="qe-to" onclick="location.href='index.html?tab=o'">Aufträge</button></div>
   <input type="text" id="qe-q" placeholder="Suche: Nummer, Name … (Komma = mehrere)">
   <label><input type="checkbox" id="qe-act" checked> nur aktive</label>
   <label><input type="checkbox" id="qe-stk"> nur mit Bestand</label>

@@ -1,0 +1,245 @@
+/* Keycoon – Reiter „Aufträge“ (v0.6, 29.11.2026)
+   Gesamtansicht: Freigabe Versand (5) · B2B-Aufträge Adresse kontrollieren (5.1) · In Versandvorbereitung (4).
+   Je Block nach Produktgruppe gruppiert (Kaufland-AT-Kategorie der Variante, Eigenschaft 37).
+   Links anhaken → per Knopf in einen anderen Status schieben. Rückgängig schiebt zurück. */
+(async () => {
+  if (window.__QE) { window.__QE.remove(); }
+  let TOKEN = null; try { TOKEN = localStorage.accessToken; } catch (e) {}
+  if (!TOKEN) { try { TOKEN = window.parent.localStorage.accessToken; } catch (e) {} }
+  if (!TOKEN) { try { TOKEN = window.top.localStorage.accessToken; } catch (e) {} }
+  if (!TOKEN) { alert('Keycoon: Bitte zuerst in Plenty einloggen.'); return; }
+  const H = { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' };
+  const api = async (url, opt = {}) => {
+    const r = await fetch(url, { headers: H, ...opt });
+    const t = await r.text();
+    let j; try { j = t ? JSON.parse(t) : {}; } catch (e) { j = { raw: t }; }
+    if (!r.ok) throw new Error(r.status + ' ' + (j.error && j.error.message || t.slice(0, 150)));
+    return j;
+  };
+  const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const eur = n => (Number(n) || 0).toFixed(2).replace('.', ',') + ' €';
+
+  const BLOCKS = [
+    { id: 5, name: 'Freigabe Versand', color: '#2e9a6b' },
+    { id: 5.1, name: 'B2B-Aufträge Adresse kontrollieren', color: '#d68a00' },
+    { id: 4, name: 'In Versandvorbereitung', color: '#2e7d9a' },
+  ];
+  // Produktgruppe aus Eigenschaft 37 (Kaufland.at-Kategorie)
+  const GROUPS = { 41: 'Feuerfeste Unterlagen', 40: 'Drucker Filamente', 32: 'Dokumententaschen', 75: 'Schilder',
+    39: 'Erste Hilfe', 38: 'Schreibtischunterlagen', 43: 'Löschdecke', 31: 'Versandtaschen', 46: 'Stromkabel' };
+  const ORDER = [...Object.values(GROUPS), 'Sonstige', 'Gemischt'];
+
+  /* ---------- UI ---------- */
+  const root = document.createElement('div'); window.__QE = root;
+  root.innerHTML = `
+<style>
+#ko{position:fixed;inset:0;z-index:2147483000;background:#f4f6f8;font:13px/1.35 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d2a33;display:flex;flex-direction:column}
+#ko header{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#062633;color:#fff;flex-wrap:wrap}
+#ko header b{font-size:15px;margin-right:4px}
+#ko .tabs{display:flex;gap:2px;margin-right:10px}
+#ko .tabs a{background:#24475a;color:#fff;border-radius:4px 4px 0 0;padding:6px 14px;text-decoration:none}
+#ko .tabs a.on{background:#f4f6f8;color:#062633;font-weight:700}
+#ko header input[type=text]{padding:5px 8px;border-radius:4px;border:0;width:220px}
+#ko button{padding:6px 11px;border:0;border-radius:4px;background:#2e7d9a;color:#fff;cursor:pointer;font:inherit}
+#ko button.sec{background:#45606d}
+#ko button.mv5{background:#2e9a6b}#ko button.mv51{background:#d68a00}#ko button.mv4{background:#2e7d9a}
+#ko button:disabled{opacity:.45;cursor:default}
+#ko .chips{flex-basis:100%;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#ko .chips button{background:#24475a;padding:4px 9px}#ko .chips button.on{background:#2e9a6b;font-weight:700}
+#ko .wrap{flex:1;overflow:auto;padding:10px 12px 30px}
+#ko .blk{background:#fff;border-radius:6px;margin-bottom:16px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+#ko .blk>h2{margin:0;padding:9px 12px;font-size:15px;color:#fff;border-radius:6px 6px 0 0;display:flex;gap:10px;align-items:center;cursor:pointer}
+#ko .blk>h2 small{font-weight:400;opacity:.9}
+#ko table{border-collapse:collapse;width:100%}
+#ko th{background:#dfe6ea;text-align:left;padding:5px 6px;white-space:nowrap;font-weight:600;position:sticky;top:0;z-index:1}
+#ko td{padding:5px 6px;border-bottom:1px solid #e6ebee;vertical-align:top}
+#ko tr.grp td{background:#eef3f6;font-weight:700;border-top:2px solid #c9d4da}
+#ko tr.o:hover td{background:#f3f9fc}#ko tr.o.sel td{background:#e3f1ff}
+#ko td.r{text-align:right;white-space:nowrap}#ko td.nw{white-space:nowrap}
+#ko .it{color:#33505e;font-size:12px;white-space:nowrap}
+#ko .it b{color:#1d2a33}
+#ko .neg{color:#999}
+#ko .chk{width:16px;height:16px;cursor:pointer}
+#ko footer{padding:6px 12px;background:#dfe6ea;display:flex;gap:16px;font-size:12px}
+#ko #ko-stat{font-weight:600}
+#ko .empty{padding:10px 12px;color:#888}
+</style>
+<div id="ko">
+ <header>
+  <b>Keycoon</b>
+  <div class="tabs"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a class="on" href="index.html?tab=o">Aufträge</a></div>
+  <input type="text" id="ko-q" placeholder="Suche: Auftrag, Name, Artikel …">
+  <span style="margin-left:6px">Markierte (<span id="ko-n">0</span>) schieben nach:</span>
+  <button class="mv4" data-to="4">→ In Versandvorbereitung</button>
+  <button class="mv5" data-to="5">→ Freigabe Versand</button>
+  <button class="mv51" data-to="5.1">→ B2B Adresse kontrollieren</button>
+  <button class="sec" id="ko-none">Auswahl leeren</button>
+  <button class="sec" id="ko-undo">↶ Rückgängig</button>
+  <button class="sec" id="ko-reload">Neu laden</button>
+  <div class="chips" id="ko-chips"></div>
+ </header>
+ <div class="wrap" id="ko-wrap"></div>
+ <footer><span id="ko-info">Lade …</span><span id="ko-stat"></span><span style="margin-left:auto;color:#666">Gruppen-Kästchen = ganze Gruppe markieren · Klick auf Blocktitel = auf-/zuklappen · Shift-Klick = Bereich markieren</span></footer>
+</div>`;
+  document.body.appendChild(root);
+  const $ = s => root.querySelector(s);
+  const info = t => $('#ko-info').textContent = t;
+  const stat = t => $('#ko-stat').textContent = t;
+
+  let ORDERS = [], VGROUP = {}, REF = {}, PAY = {}, SHIP = {}, SEL = new Set(), LAST = null, FOLD = {}, CHIP = 'Alle', lastClick = null;
+  try { FOLD = JSON.parse(localStorage.koFold || '{}'); } catch (e) {}
+
+  async function pages(base) {
+    let out = [], p = 1, last = false;
+    while (!last) { const j = await api(base + (base.includes('?') ? '&' : '?') + 'page=' + p); out = out.concat(j.entries || []); last = j.isLastPage !== false; p++; if (p > 60) break; }
+    return out;
+  }
+  async function loadMeta() {
+    if (Object.keys(REF).length) return;
+    const [refs, pays, ships] = await Promise.all([api('/rest/orders/referrers'), api('/rest/payments/methods'), api('/rest/orders/shipping/presets')]);
+    (refs || []).forEach(r => REF[Number(r.id)] = r.name || r.backendName);
+    (pays || []).forEach(p => PAY[p.id] = p.name);
+    (ships.entries || ships || []).forEach(s => SHIP[s.id] = s.backendName);
+  }
+  async function loadGroups(vids) {
+    const need = vids.filter(v => !(v in VGROUP));
+    if (!need.length) return;
+    const vs = await pages('/rest/items/variations?itemsPerPage=250&with=properties');
+    vs.forEach(v => { const p = (v.properties || []).find(x => x.propertyId == 37); const val = p && p.relationValues && p.relationValues[0] && p.relationValues[0].value; VGROUP[v.id] = GROUPS[val] || 'Sonstige'; });
+  }
+  async function load() {
+    info('Lade Aufträge …'); SEL.clear();
+    await loadMeta();
+    ORDERS = await pages('/rest/orders?statusFrom=4&statusTo=5.1&itemsPerPage=250&with[]=addresses');
+    ORDERS = ORDERS.filter(o => BLOCKS.some(b => b.id == o.statusId));
+    await loadGroups([...new Set(ORDERS.flatMap(o => o.orderItems.map(i => i.itemVariationId).filter(x => x > 0)))]);
+    ORDERS.forEach(o => {
+      const its = o.orderItems.filter(i => i.itemVariationId > 0 && i.typeId !== 6);
+      const gs = [...new Set(its.map(i => VGROUP[i.itemVariationId] || 'Sonstige'))];
+      o._grp = gs.length === 1 ? gs[0] : gs.length ? 'Gemischt' : 'Sonstige';
+      const a = (o.addresses || []).find(a => a.pivot && a.pivot.typeId == 1) || (o.addresses || [])[0] || {};
+      o._name = [a.name1, [a.name2, a.name3].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+      o._addr = [[a.address1, a.address2].filter(Boolean).join(' '), [a.postalCode, a.town].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+      const prop = t => ((o.properties || []).find(p => p.typeId == t) || {}).value;
+      o._ext = prop(7) || ''; o._pay = PAY[prop(3)] || ''; o._ship = SHIP[prop(2)] || '';
+      o._ref = REF[Number(o.referrerId)] || String(o.referrerId);
+      const am = (o.amounts || []).find(a => a.isSystemCurrency) || (o.amounts || [])[0] || {};
+      o._sum = am.invoiceTotal ?? am.grossTotal ?? 0;
+      o._qty = its.reduce((s, i) => s + Number(i.quantity || 0), 0);
+      o._date = ((o.dates || []).find(d => d.typeId == 2) || {}).date || o.createdAt;
+      o._items = o.orderItems.filter(i => i.typeId !== 6);
+      o._txt = [o.id, o._ext, o._name, o._addr, o._ref, ...o._items.map(i => i.orderItemName)].join(' ').toLowerCase();
+    });
+    buildChips(); render();
+    info(`${ORDERS.length} Aufträge · Stand ${new Date().toLocaleTimeString().slice(0, 5)}`);
+  }
+
+  function buildChips() {
+    const cnt = {}; ORDERS.filter(o => o.statusId == 5).forEach(o => cnt[o._grp] = (cnt[o._grp] || 0) + 1);
+    $('#ko-chips').innerHTML = '<span>Gruppe:</span>' + ['Alle', ...ORDER.filter(g => cnt[g])].map(g =>
+      `<button data-g="${esc(g)}" class="${g === CHIP ? 'on' : ''}">${esc(g)}${g === 'Alle' ? '' : ' (' + cnt[g] + ')'}</button>`).join('');
+    $('#ko-chips').querySelectorAll('button').forEach(b => b.onclick = () => { CHIP = b.dataset.g; buildChips(); render(); });
+  }
+
+  function itemLine(i) {
+    const n = (i.orderItemName || '').replace(/^\[[^\]]*\]/, '');
+    const nr = ((i.orderItemName || '').match(/^\[([^\]]*)\]/) || [])[1] || '';
+    if (!(i.itemVariationId > 0)) return `<div class="it neg">${i.quantity}× ${esc(n.slice(0, 70))} · ${eur(i.amounts && i.amounts[0] && i.amounts[0].priceGross * i.quantity)}</div>`;
+    return `<div class="it"><b>${i.quantity}×</b> ${esc(nr)} · ${esc(n.slice(0, 80))}${i.attributeValues ? ' · <i>' + esc(i.attributeValues) + '</i>' : ''}</div>`;
+  }
+
+  function render() {
+    const q = $('#ko-q').value.trim().toLowerCase();
+    const parts = q ? q.split(',').map(s => s.trim()).filter(Boolean) : [];
+    const html = BLOCKS.map(b => {
+      let os = ORDERS.filter(o => o.statusId == b.id);
+      if (CHIP !== 'Alle') os = os.filter(o => o._grp === CHIP);
+      if (parts.length) os = os.filter(o => parts.some(p => o._txt.includes(p)));
+      const folded = FOLD[b.id];
+      let body = '';
+      if (!folded) {
+        if (!os.length) body = '<div class="empty">keine Aufträge</div>';
+        else {
+          const grs = ORDER.filter(g => os.some(o => o._grp === g));
+          body = `<table><thead><tr><th style="width:22px"><input type="checkbox" class="chk" data-all="${b.id}"></th><th>Datum</th><th>Auftrag</th><th>Extern</th><th>Rechnungsadresse</th><th>Artikel</th><th>Menge</th><th>Betrag</th><th>Herkunft</th><th>Zahlung</th><th>Versand</th></tr></thead><tbody>` +
+            grs.map(g => {
+              const list = os.filter(o => o._grp === g).sort((a, c) => String(a._date).localeCompare(String(c._date)));
+              return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="10">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
+                list.map(o => `<tr class="o${SEL.has(o.id) ? ' sel' : ''}" data-id="${o.id}"><td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>
+                  <td class="nw">${esc(String(o._date).slice(0, 10).split('-').reverse().join('.'))} ${esc(String(o._date).slice(11, 16))}</td>
+                  <td class="nw"><b>${o.id}</b></td><td class="nw">${esc(o._ext.slice(0, 22))}</td>
+                  <td>${esc(o._name)}<div class="it">${esc(o._addr)}</div></td>
+                  <td>${o._items.map(itemLine).join('')}</td>
+                  <td class="r">${o._qty}</td><td class="r">${eur(o._sum)}</td>
+                  <td class="nw">${esc(o._ref)}</td><td class="nw">${esc(o._pay)}</td><td class="nw">${esc(o._ship)}</td></tr>`).join('');
+            }).join('') + '</tbody></table>';
+        }
+      }
+      return `<div class="blk"><h2 data-fold="${b.id}" style="background:${b.color}">${folded ? '▸' : '▾'} ${esc(b.name)} <small>(${os.length})</small></h2>${body}</div>`;
+    }).join('');
+    $('#ko-wrap').innerHTML = html;
+    wire(); count();
+  }
+
+  function count() {
+    $('#ko-n').textContent = SEL.size;
+    root.querySelectorAll('header button[data-to]').forEach(b => b.disabled = !SEL.size);
+  }
+  function wire() {
+    const rows = [...root.querySelectorAll('tr.o')];
+    rows.forEach((tr, idx) => {
+      const id = +tr.dataset.id, cb = tr.querySelector('.oc');
+      const set = on => { on ? SEL.add(id) : SEL.delete(id); tr.classList.toggle('sel', on); cb.checked = on; };
+      tr.onclick = e => {
+        if (e.target.tagName === 'A') return;
+        const on = e.target === cb ? cb.checked : !SEL.has(id);
+        if (e.shiftKey && lastClick !== null) {
+          const [a, c] = [Math.min(lastClick, idx), Math.max(lastClick, idx)];
+          rows.slice(a, c + 1).forEach(r => { const rid = +r.dataset.id; on ? SEL.add(rid) : SEL.delete(rid); r.classList.toggle('sel', on); r.querySelector('.oc').checked = on; });
+        } else set(on);
+        lastClick = idx; count();
+      };
+    });
+    root.querySelectorAll('input[data-grp]').forEach(cb => cb.onchange = () => {
+      let tr = cb.closest('tr').nextElementSibling;
+      while (tr && tr.classList.contains('o')) { const id = +tr.dataset.id; cb.checked ? SEL.add(id) : SEL.delete(id); tr.classList.toggle('sel', cb.checked); tr.querySelector('.oc').checked = cb.checked; tr = tr.nextElementSibling; }
+      count();
+    });
+    root.querySelectorAll('input[data-all]').forEach(cb => cb.onchange = () => {
+      cb.closest('table').querySelectorAll('tr.o').forEach(tr => { const id = +tr.dataset.id; cb.checked ? SEL.add(id) : SEL.delete(id); tr.classList.toggle('sel', cb.checked); tr.querySelector('.oc').checked = cb.checked; });
+      cb.closest('table').querySelectorAll('input[data-grp]').forEach(g => g.checked = cb.checked);
+      count();
+    });
+    root.querySelectorAll('h2[data-fold]').forEach(h => h.onclick = () => { const k = h.dataset.fold; FOLD[k] = !FOLD[k]; try { localStorage.koFold = JSON.stringify(FOLD); } catch (e) {} render(); });
+  }
+
+  async function move(ids, to, undoable = true) {
+    const name = (BLOCKS.find(b => b.id == to) || {}).name || to;
+    const prev = []; let ok = 0; const errs = [];
+    for (const id of ids) {
+      const o = ORDERS.find(x => x.id == id); if (!o || o.statusId == to) continue;
+      stat(`Schiebe ${ok + errs.length + 1}/${ids.length} nach „${name}“ …`);
+      try { await api('/rest/orders/' + id, { method: 'PUT', body: JSON.stringify({ statusId: to }) }); prev.push({ id, from: o.statusId }); o.statusId = to; ok++; }
+      catch (e) { errs.push(id + ': ' + e.message); }
+    }
+    if (undoable && prev.length) LAST = prev;
+    SEL.clear(); buildChips(); render();
+    stat(`✔ ${ok} Auftrag/Aufträge nach „${name}“ geschoben` + (errs.length ? ` · ✖ ${errs.length} Fehler: ${errs.slice(0, 3).join(' | ')}` : ''));
+  }
+  root.querySelectorAll('header button[data-to]').forEach(b => b.onclick = () => {
+    if (!SEL.size) return;
+    const to = Number(b.dataset.to);
+    if (SEL.size > 20 && !confirm(`${SEL.size} Aufträge verschieben?`)) return;
+    move([...SEL], to).catch(e => stat('✖ ' + e.message));
+  });
+  $('#ko-undo').onclick = async () => {
+    if (!LAST) return stat('Nichts rückgängig zu machen.');
+    const l = LAST; LAST = null; let ok = 0;
+    for (const p of l) { try { await api('/rest/orders/' + p.id, { method: 'PUT', body: JSON.stringify({ statusId: p.from }) }); const o = ORDERS.find(x => x.id == p.id); if (o) o.statusId = p.from; ok++; } catch (e) {} }
+    buildChips(); render(); stat(`↶ ${ok} Auftrag/Aufträge zurückgeschoben`);
+  };
+  $('#ko-none').onclick = () => { SEL.clear(); render(); };
+  $('#ko-reload').onclick = () => load().catch(e => info('Fehler: ' + e.message));
+  let tmr; $('#ko-q').oninput = () => { clearTimeout(tmr); tmr = setTimeout(render, 250); };
+  load().catch(e => info('Fehler beim Laden: ' + e.message));
+})();

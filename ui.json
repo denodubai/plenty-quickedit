@@ -13,6 +13,12 @@
             "menu": "item/keycoon",
             "urlKey": "keycoon-eigenschaften",
             "entryPoint": "index.html?tab=c"
+        },
+        {
+            "label": "Keycoon · Aufträge",
+            "menu": "item/keycoon",
+            "urlKey": "keycoon-auftraege",
+            "entryPoint": "index.html?tab=o"
         }
     ]
 }
