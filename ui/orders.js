@@ -18,6 +18,7 @@
   };
   const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   const dec = s => String(s ?? '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  const CNAME = (() => { let dn = null; try { dn = new Intl.DisplayNames(['de'], { type: 'region' }); } catch (e) {} return cc => { try { return dn ? dn.of(cc) : cc; } catch (e) { return cc; } }; })();
   const eur = n => (Number(n) || 0).toFixed(2).replace('.', ',') + ' €';
 
   const BLOCKS = [
@@ -59,6 +60,7 @@
 #ko td.r{text-align:right;white-space:nowrap}#ko td.nw{white-space:nowrap}
 #ko .it{color:#33505e;font-size:12px;line-height:1.25;white-space:nowrap;max-width:560px;overflow:hidden;text-overflow:ellipsis}
 #ko a.ext{color:#2e7d9a;text-decoration:none}#ko a.ext:hover{text-decoration:underline}#ko a.ext.b2b{color:#b05a00;font-weight:700}
+#ko .red{color:#c00000!important;font-weight:700}
 #ko .it.ab{color:#b05a00;font-weight:600}
 #ko select.shp{padding:3px 4px;border:1px solid #b9c4ca;border-radius:4px;font:inherit;background:#fff}
 #ko select.shp.wp{background:#fff3c4;border-color:#d6b43a}
@@ -93,7 +95,7 @@
   const info = t => $('#ko-info').textContent = t;
   const stat = t => $('#ko-stat').textContent = t;
 
-  let ORDERS = [], VGROUP = {}, REF = {}, PAY = {}, SHIP = {}, CTRY = {}, SEL = new Set(), LAST = null, FOLD = {}, CHIP = 'Alle', lastClick = null;
+  let ORDERS = [], VGROUP = {}, REF = {}, PAY = {}, PAYKEY = {}, SHIP = {}, CTRY = {}, SEL = new Set(), LAST = null, FOLD = {}, CHIP = 'Alle', lastClick = null;
   try { FOLD = JSON.parse(localStorage.koFold || '{}'); } catch (e) {}
 
   async function pages(base) {
@@ -106,7 +108,7 @@
     const [refs, pays, ships, ctry] = await Promise.all([api('/rest/orders/referrers'), api('/rest/payments/methods'), api('/rest/orders/shipping/presets'), api('/rest/orders/shipping/countries')]);
     const arr = x => Array.isArray(x) ? x : Array.isArray(x && x.entries) ? x.entries : Object.values(x || {});
     arr(refs).forEach(r => REF[Number(r.id)] = r.name || r.backendName);
-    arr(pays).forEach(p => PAY[p.id] = p.name);
+    arr(pays).forEach(p => { PAY[p.id] = p.name; PAYKEY[p.id] = p.paymentKey; });
     arr(ships).forEach(s => { if (s && s.id) SHIP[s.id] = s.backendName; });
     arr(ctry).forEach(c => CTRY[c.id] = c.isoCode2);
   }
@@ -133,10 +135,14 @@
       const nm = x => [x.name1, [x.name2, x.name3].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
       o._name = nm(a); o._bill = nm(bill) !== o._name ? nm(bill) : '';
       const cc = CTRY[a.countryId] || '';
-      o._addr = [[a.address1, a.address2].filter(Boolean).join(' '), [a.postalCode, a.town].filter(Boolean).join(' ') + (cc && cc !== 'DE' ? ' · ' + cc : '')].filter(Boolean).join(', ');
+      o._addr = [[a.address1, a.address2].filter(Boolean).join(' '), [a.postalCode, a.town].filter(Boolean).join(' ')].filter(Boolean).join(', ');
       o._abroad = cc && cc !== 'DE';
+      o._land = o._abroad ? (CNAME(cc) + ' (' + cc + ')') : '';
+      const opt = (x, t) => ((x.options || []).find(op => op.typeId == t) || {}).value || '';
+      o._mail = opt(bill, 5) || opt(a, 5);
+      o._vat = bill.taxIdNumber || opt(bill, 1) || a.taxIdNumber || opt(a, 1) || '';
       const prop = t => ((o.properties || []).find(p => p.typeId == t) || {}).value;
-      o._ext = prop(7) || ''; o._pay = PAY[prop(3)] || ''; o._shipId = String(prop(2) || '');
+      o._ext = prop(7) || ''; o._pay = PAY[prop(3)] || ''; o._invoice = PAYKEY[prop(3)] === 'INVOICE' && /woocommerce/i.test(REF[Number(o.referrerId)] || ''); o._shipId = String(prop(2) || '');
       o._ref = REF[Number(o.referrerId)] || String(o.referrerId);
       const am = (o.amounts || []).find(a => a.isSystemCurrency) || (o.amounts || [])[0] || {};
       o._sum = am.invoiceTotal ?? am.grossTotal ?? 0;
@@ -183,17 +189,16 @@
         if (!os.length) body = '<div class="empty">keine Aufträge</div>';
         else {
           const grs = ORDER.filter(g => os.some(o => o._grp === g));
-          body = `<table><thead><tr><th style="width:22px"><input type="checkbox" class="chk" data-all="${b.id}"></th><th>Datum</th><th>Auftrag</th><th>Extern</th><th>Lieferadresse</th><th>Betrag</th><th>Herkunft</th><th>Versand</th><th>Artikel</th></tr></thead><tbody>` +
+          body = `<table><thead><tr><th style="width:22px"><input type="checkbox" class="chk" data-all="${b.id}"></th><th>Auftrag</th><th>Extern</th><th>Lieferadresse</th><th>Betrag</th><th>Herkunft</th><th>Versand</th><th>Artikel</th></tr></thead><tbody>` +
             grs.map(g => {
               const list = os.filter(o => o._grp === g).sort((a, c) => String(a._date).localeCompare(String(c._date)));
-              return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="8">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
+              return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="7">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
                 list.map(o => `<tr class="o${SEL.has(o.id) ? ' sel' : ''}" data-id="${o.id}"><td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>
-                  <td class="nw">${esc(String(o._date).slice(0, 10).split('-').reverse().join('.'))} ${esc(String(o._date).slice(11, 16))}</td>
                   <td class="nw"><b>${o.id}</b></td>
                   <td class="nw">${extCell(o)}</td>
-                  <td><b style="font-weight:600">${esc(o._name)}</b><div class="it${o._abroad ? ' ab' : ''}">${esc(o._addr)}</div>${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}</td>
+                  <td><b style="font-weight:600">${esc(o._name)}</b><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}</td>
                   <td class="r">${eur(o._sum)}</td>
-                  <td class="nw">${esc(o._ref)}</td>
+                  <td class="nw">${esc(o._ref)}${o._invoice ? '<div class="red">Rechnung</div>' : ''}</td>
                   <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select></td>
                   <td>${o._items.map(itemLine).join('')}</td></tr>`).join('');
             }).join('') + '</tbody></table>';
