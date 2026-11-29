@@ -64,6 +64,23 @@
 #ko td.r{text-align:right;white-space:nowrap}#ko td.nw{white-space:nowrap}
 #ko .it{color:#33505e;font-size:12px;line-height:1.25;white-space:nowrap;max-width:560px;overflow:hidden;text-overflow:ellipsis}
 #ko a.ext{color:#2e7d9a;text-decoration:none}#ko a.ext:hover{text-decoration:underline}#ko a.ext.b2b{color:#b05a00;font-weight:700}
+#ko td.adr{position:relative;padding-right:30px}
+#ko button.ed{position:absolute;right:4px;top:4px;padding:2px 7px;background:#e6ecef;color:#24475a;font-size:13px}
+#ko tr.bad button.ed{background:#c00000;color:#fff}
+#ko .aerr{display:inline-block;background:#c00000;color:#fff;font-weight:700;font-size:11px;padding:1px 6px;border-radius:3px;margin-bottom:2px}
+#ko .awarn{display:inline-block;background:#ffe2a8;color:#7a4a00;font-weight:700;font-size:11px;padding:1px 6px;border-radius:3px;margin-bottom:2px}
+#ko tr.bad td{background:#fff3f3}
+#ko .chips button.errchip{background:#c00000}#ko .chips button.errchip.on{background:#ff4d4d}
+#ko .modal{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:10}
+#ko .modal .box{background:#fff;border-radius:8px;width:560px;max-height:90vh;overflow:auto;padding:18px 22px;box-shadow:0 8px 30px rgba(0,0,0,.3)}
+#ko .modal h3{margin:0 0 12px;font-size:17px}
+#ko .modal label{display:block;margin:7px 0 0;font-size:12px;color:#4b6470}
+#ko .modal input,#ko .modal select{width:100%;box-sizing:border-box;padding:8px;border:1px solid #b9c4ca;border-radius:5px;font:inherit;font-size:14px}
+#ko .modal input.bad{border-color:#c00000;background:#fff3f3}
+#ko .modal .two{display:flex;gap:10px}#ko .modal .two>div{flex:1}
+#ko .modal .cnt{float:right;color:#999}
+#ko .modal .act{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+#ko .modal .msg{margin-top:8px;font-weight:600}
 #ko .red{color:#c00000!important;font-weight:700}
 #ko .it.ab{color:#b05a00;font-weight:600}
 #ko select.shp{padding:3px 4px;border:1px solid #b9c4ca;border-radius:4px;font:inherit;background:#fff}
@@ -135,20 +152,11 @@
       const its = o.orderItems.filter(i => i.itemVariationId > 0 && i.typeId !== 6);
       const gs = [...new Set(its.map(i => VGROUP[i.itemVariationId] || 'Sonstige'))];
       o._grp = gs.length === 1 ? gs[0] : gs.length ? 'Gemischt' : 'Sonstige';
-      const adr = t => (o.addresses || []).find(a => a.pivot && a.pivot.typeId == t);
-      const bill = adr(1) || {}, a = adr(2) || bill;
-      const nm = x => [x.name1, [x.name2, x.name3].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
-      o._name = nm(a); o._bill = nm(bill) !== o._name ? nm(bill) : '';
-      const cc = CTRY[a.countryId] || '';
-      o._addr = [[a.address1, a.address2].filter(Boolean).join(' '), [a.postalCode, a.town].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-      o._abroad = cc && cc !== 'DE';
-      o._land = o._abroad ? (CNAME(cc) + ' (' + cc + ')') : '';
-      const opt = (x, t) => ((x.options || []).find(op => op.typeId == t) || {}).value || '';
-      o._mail = opt(bill, 5) || opt(a, 5);
-      o._vat = bill.taxIdNumber || opt(bill, 1) || a.taxIdNumber || opt(a, 1) || '';
+      deriveAddr(o);
       const prop = t => ((o.properties || []).find(p => p.typeId == t) || {}).value;
       o._ext = prop(7) || ''; o._pay = PAY[prop(3)] || ''; o._invoice = PAYKEY[prop(3)] === 'INVOICE' && /woocommerce/i.test(REF[Number(o.referrerId)] || ''); o._shipId = String(prop(2) || '');
       o._ref = REF[Number(o.referrerId)] || String(o.referrerId);
+      o._err = addrIssues(o);
       const am = (o.amounts || []).find(a => a.isSystemCurrency) || (o.amounts || [])[0] || {};
       o._sum = am.invoiceTotal ?? am.grossTotal ?? 0;
       o._qty = its.reduce((s, i) => s + Number(i.quantity || 0), 0);
@@ -160,10 +168,43 @@
     info(`${ORDERS.length} Aufträge · Stand ${new Date().toLocaleTimeString().slice(0, 5)}`);
   }
 
+  function deriveAddr(o) {
+    const adr = t => (o.addresses || []).find(a => a.pivot && a.pivot.typeId == t);
+    const bill = adr(1) || {}, a = adr(2) || bill;
+    o._dA = a; o._bA = bill;
+    const nm = x => [x.name1, [x.name2, x.name3].filter(Boolean).join(' '), x.name4].filter(Boolean).join(' · ');
+    o._name = nm(a); o._bill = nm(bill) !== o._name ? nm(bill) : '';
+    const cc = CTRY[a.countryId] || '';
+    o._addr = [[a.address1, a.address2].filter(Boolean).join(' '), a.address3, a.address4, [a.postalCode, a.town].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+    o._abroad = cc && cc !== 'DE';
+    o._land = o._abroad ? (CNAME(cc) + ' (' + cc + ')') : '';
+    const opt = (x, t) => ((x.options || []).find(op => op.typeId == t) || {}).value || '';
+    o._mail = opt(bill, 5) || opt(a, 5);
+    o._vat = bill.taxIdNumber || opt(bill, 1) || a.taxIdNumber || opt(a, 1) || '';
+  }
+  // Adressprüfung vor dem Druck (DHL-Grenzen: Name/Straße 50, Hausnr. 10, Ort 40)
+  function addrIssues(o) {
+    const a = o._dA || {}, e = [], w = [];
+    const s = v => String(v || '').trim();
+    const pack = /packstation|postfiliale|paketshop|filiale/i.test(s(a.address1) + ' ' + s(a.name4));
+    if (!s(a.address1)) e.push('Straße fehlt');
+    if (!pack && !s(a.address2)) e.push(/^\d+\s*[a-z]?$/i.test(s(a.address3)) ? 'Hausnr. steht im Adresszusatz' : /\d/.test(s(a.address1)) ? 'Hausnr. steht in der Straße' : 'Hausnummer fehlt');
+    if (s(a.address2).length > 10) e.push('Hausnr. zu lang');
+    if (s(a.address1).length > 50) e.push('Straße zu lang');
+    ['name1', 'name2', 'name3', 'name4'].forEach(k => { if (s(a[k]).length > 50) e.push((k === 'name1' ? 'Firma' : 'Name') + ' zu lang (' + s(a[k]).length + ')'); });
+    if (s(a.town).length > 40) e.push('Ort zu lang');
+    if (!s(a.town)) e.push('Ort fehlt');
+    if ((CTRY[a.countryId] || 'DE') === 'DE' && !/^\d{5}$/.test(s(a.postalCode))) e.push('PLZ falsch');
+    if (!s(a.name2) && !s(a.name3) && !s(a.name1)) e.push('Name fehlt');
+    if (/amazon/i.test(o._ref) && /b2b/i.test(o._ref) && !s(a.name1)) w.push('Firma fehlt');
+    return { e, w };
+  }
   function buildChips() {
     const cnt = {}; ORDERS.filter(o => o.statusId == 5).forEach(o => cnt[o._grp] = (cnt[o._grp] || 0) + 1);
+    const nErr = ORDERS.filter(o => o._err && o._err.e.length).length;
     $('#ko-chips').innerHTML = '<span>Gruppe:</span>' + ['Alle', ...ORDER.filter(g => cnt[g])].map(g =>
-      `<button data-g="${esc(g)}" class="${g === CHIP ? 'on' : ''}">${esc(g)}${g === 'Alle' ? '' : ' (' + cnt[g] + ')'}</button>`).join('');
+      `<button data-g="${esc(g)}" class="${g === CHIP ? 'on' : ''}">${esc(g)}${g === 'Alle' ? '' : ' (' + cnt[g] + ')'}</button>`).join('') +
+      (nErr ? `<button data-g="ERROR" class="errchip${CHIP === 'ERROR' ? ' on' : ''}">⚠ ERROR Adresse (${nErr})</button>` : '');
     $('#ko-chips').querySelectorAll('button').forEach(b => b.onclick = () => { CHIP = b.dataset.g; buildChips(); render(); });
   }
 
@@ -186,7 +227,7 @@
     const parts = q ? q.split(',').map(s => s.trim()).filter(Boolean) : [];
     const html = BLOCKS.map(b => {
       let os = ORDERS.filter(o => o.statusId == b.id);
-      if (CHIP !== 'Alle') os = os.filter(o => o._grp === CHIP);
+      if (CHIP === 'ERROR') os = os.filter(o => o._err && o._err.e.length); else if (CHIP !== 'Alle') os = os.filter(o => o._grp === CHIP);
       if (parts.length) os = os.filter(o => parts.some(p => o._txt.includes(p)));
       const folded = FOLD[b.id];
       let body = '';
@@ -198,10 +239,10 @@
             grs.map(g => {
               const list = os.filter(o => o._grp === g).sort((a, c) => String(a._date).localeCompare(String(c._date)));
               return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="7">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
-                list.map(o => `<tr class="o${SEL.has(o.id) ? ' sel' : ''}" data-id="${o.id}"><td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>
+                list.map(o => `<tr class="o${SEL.has(o.id) ? ' sel' : ''}${o._err.e.length ? ' bad' : ''}" data-id="${o.id}"><td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>
                   <td class="nw"><b>${o.id}</b></td>
                   <td class="nw">${extCell(o)}</td>
-                  <td><b style="font-weight:600">${esc(o._name)}</b><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}</td>
+                  <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}<b style="font-weight:600">${esc(o._name)}</b><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}</td>
                   <td class="r">${eur(o._sum)}</td>
                   <td class="nw">${esc(o._ref)}${o._invoice ? '<div class="red">Rechnung</div>' : ''}</td>
                   <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select></td>
@@ -234,6 +275,7 @@
         lastClick = idx; count();
       };
     });
+    root.querySelectorAll('button.ed').forEach(b => b.onclick = e => { e.stopPropagation(); editAddr(ORDERS.find(o => o.id == b.closest('tr').dataset.id)); });
     root.querySelectorAll('select.shp').forEach(sel => { sel.onclick = e => e.stopPropagation(); sel.onchange = () => setShip(+sel.closest('tr').dataset.id, sel.value, sel); });
     root.querySelectorAll('input[data-grp]').forEach(cb => cb.onchange = () => {
       let tr = cb.closest('tr').nextElementSibling;
@@ -248,6 +290,39 @@
     root.querySelectorAll('h2[data-fold]').forEach(h => h.onclick = () => { const k = h.dataset.fold; FOLD[k] = !FOLD[k]; try { localStorage.koFold = JSON.stringify(FOLD); } catch (e) {} render(); });
   }
 
+  function editAddr(o) {
+    if (!o) return;
+    const a = o._dA || {};
+    const F = [['name1', 'Firma (Name 1)', 50], ['name2', 'Vorname', 50], ['name3', 'Nachname', 50], ['name4', 'Namenszusatz', 50],
+      ['address1', 'Straße', 50], ['address2', 'Hausnummer', 10], ['address3', 'Adresszusatz', 50], ['address4', 'Adresse 4', 50]];
+    const inp = ([k, l, max]) => `<label>${esc(l)} <span class="cnt" data-c="${k}"></span></label><input data-k="${k}" data-max="${max}" value="${esc(a[k] || '')}">`;
+    const ctry = Object.entries(CTRY).map(([id, iso]) => [id, CNAME(iso) + ' (' + iso + ')']).sort((x, y) => x[1].localeCompare(y[1], 'de'));
+    const m = document.createElement('div'); m.className = 'modal';
+    m.innerHTML = `<div class="box"><h3>${o.id} | Lieferung${o._bA && o._bA.id === a.id ? ' <small style="font-weight:400;color:#888">(gleiche Adresse wie Rechnung)</small>' : ''}</h3>
+      ${F.slice(0, 5).map(inp).join('')}
+      <div class="two"><div>${inp(F[5])}</div><div>${inp(F[6])}</div></div>${inp(F[7])}
+      <div class="two"><div><label>Postleitzahl</label><input data-k="postalCode" value="${esc(a.postalCode || '')}"></div><div><label>Ort <span class="cnt" data-c="town"></span></label><input data-k="town" data-max="40" value="${esc(a.town || '')}"></div></div>
+      <label>Land</label><select data-k="countryId">${ctry.map(([id, n]) => `<option value="${id}"${id == a.countryId ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <div class="msg"></div>
+      <div class="act"><button class="sec" data-x>Abbrechen</button><button data-save>💾 Speichern</button></div></div>`;
+    root.querySelector('#ko').appendChild(m);
+    const upd = () => m.querySelectorAll('input[data-max]').forEach(i => { const n = i.value.length, mx = +i.dataset.max; i.classList.toggle('bad', n > mx); const c = m.querySelector(`[data-c="${i.dataset.k}"]`); if (c) c.textContent = n ? n + '/' + mx : ''; });
+    m.querySelectorAll('input').forEach(i => i.oninput = upd); upd();
+    m.querySelector('[data-x]').onclick = () => m.remove();
+    m.onclick = e => { if (e.target === m) m.remove(); };
+    m.querySelector('[data-save]').onclick = async () => {
+      const body = {}; m.querySelectorAll('[data-k]').forEach(i => { const k = i.dataset.k, v = k === 'countryId' ? Number(i.value) : i.value.trim(); if (String(a[k] ?? '') !== String(v)) body[k] = v; });
+      const msg = m.querySelector('.msg');
+      if (!Object.keys(body).length) { m.remove(); return; }
+      msg.textContent = 'Speichere …'; msg.style.color = '#555';
+      try {
+        await api('/rest/accounts/addresses/' + a.id, { method: 'PUT', body: JSON.stringify(body) });
+        (o.addresses || []).filter(x => x.id === a.id).forEach(x => Object.assign(x, body));
+        deriveAddr(o); o._err = addrIssues(o);
+        m.remove(); buildChips(); render(); stat(`✔ ${o.id}: Adresse gespeichert`);
+      } catch (e) { msg.textContent = '✖ ' + e.message; msg.style.color = '#c00000'; }
+    };
+  }
   async function setShip(id, profile, sel) {
     const o = ORDERS.find(x => x.id == id); if (!o || !profile) return false;
     if (sel) sel.className = 'shp saving';
