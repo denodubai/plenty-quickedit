@@ -13,7 +13,7 @@
     const r = await fetch(url, { headers: H, ...opt });
     const t = await r.text();
     let j; try { j = t ? JSON.parse(t) : {}; } catch (e) { j = { raw: t }; }
-    if (!r.ok) throw new Error(r.status + ' ' + (j.error && j.error.message || t.slice(0, 150)));
+    if (!r.ok) { const ve = j.validation_errors || (j.error && j.error.validation_errors); throw new Error(r.status + ' ' + (j.error && j.error.message || j.message || '') + (ve ? ' → ' + Object.entries(ve).map(([k, v]) => k + ': ' + [].concat(v).join(', ')).join(' | ') : (j.error && j.error.message ? '' : t.slice(0, 200)))); }
     return j;
   };
   const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -311,9 +311,10 @@
     m.querySelector('[data-x]').onclick = () => m.remove();
     m.onclick = e => { if (e.target === m) m.remove(); };
     m.querySelector('[data-save]').onclick = async () => {
-      const body = {}; m.querySelectorAll('[data-k]').forEach(i => { const k = i.dataset.k, v = k === 'countryId' ? Number(i.value) : i.value.trim(); if (String(a[k] ?? '') !== String(v)) body[k] = v; });
+      const body = {}; let changed = false;
+      m.querySelectorAll('[data-k]').forEach(i => { const k = i.dataset.k, v = k === 'countryId' ? Number(i.value) : i.value.trim(); if (String(a[k] ?? '') !== String(v)) changed = true; body[k] = v; });
       const msg = m.querySelector('.msg');
-      if (!Object.keys(body).length) { m.remove(); return; }
+      if (!changed) { m.remove(); return; }
       msg.textContent = 'Speichere …'; msg.style.color = '#555';
       try {
         await api('/rest/accounts/addresses/' + a.id, { method: 'PUT', body: JSON.stringify(body) });
