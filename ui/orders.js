@@ -67,8 +67,8 @@
 #ko td.adr{position:relative;padding-right:30px}
 #ko button.ed{position:absolute;right:4px;top:4px;padding:2px 7px;background:#e6ecef;color:#24475a;font-size:13px}
 #ko tr.bad button.ed{background:#c00000;color:#fff}
-#ko .aerr{display:inline-block;background:#c00000;color:#fff;font-weight:700;font-size:11px;padding:1px 6px;border-radius:3px;margin-bottom:2px}
-#ko .awarn{display:inline-block;background:#ffe2a8;color:#7a4a00;font-weight:700;font-size:11px;padding:1px 6px;border-radius:3px;margin-bottom:2px}
+#ko .aerr{display:table;background:#c00000;color:#fff;font-weight:700;font-size:11px;padding:1px 6px;border-radius:3px;margin-bottom:2px}
+#ko .awarn{display:table;background:#ffe2a8;color:#7a4a00;font-weight:700;font-size:11px;padding:1px 6px;border-radius:3px;margin-bottom:2px}
 #ko tr.bad td{background:#fff3f3}
 #ko .chips button.errchip{background:#c00000}#ko .chips button.errchip.on{background:#ff4d4d}
 #ko .modal{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:10}
@@ -242,7 +242,7 @@
                 list.map(o => `<tr class="o${SEL.has(o.id) ? ' sel' : ''}${o._err.e.length ? ' bad' : ''}" data-id="${o.id}"><td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>
                   <td class="nw"><b>${o.id}</b></td>
                   <td class="nw">${extCell(o)}</td>
-                  <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}<b style="font-weight:600">${esc(o._name)}</b><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}</td>
+                  <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}<div style="font-weight:600">${esc(o._name)}</div><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}</td>
                   <td class="r">${eur(o._sum)}</td>
                   <td class="nw">${esc(o._ref)}${o._invoice ? '<div class="red">Rechnung</div>' : ''}</td>
                   <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select></td>
