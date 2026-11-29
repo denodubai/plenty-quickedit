@@ -57,7 +57,11 @@
 #ko tr.grp td{background:#eef3f6;font-weight:700;border-top:2px solid #c9d4da}
 #ko tr.o:hover td{background:#f3f9fc}#ko tr.o.sel td{background:#e3f1ff}
 #ko td.r{text-align:right;white-space:nowrap}#ko td.nw{white-space:nowrap}
-#ko .it{color:#33505e;font-size:12px;white-space:nowrap;max-width:520px;overflow:hidden;text-overflow:ellipsis}
+#ko .it{color:#33505e;font-size:12px;line-height:1.25;white-space:nowrap;max-width:560px;overflow:hidden;text-overflow:ellipsis}
+#ko .it.ab{color:#b05a00;font-weight:600}
+#ko select.shp{padding:3px 4px;border:1px solid #b9c4ca;border-radius:4px;font:inherit;background:#fff}
+#ko select.shp.wp{background:#fff3c4;border-color:#d6b43a}
+#ko select.shp.saving{background:#fff6c7}#ko select.shp.ok{background:#d9f5df}#ko select.shp.err{background:#ffd6d6}
 #ko .it b{color:#1d2a33}
 #ko .neg{color:#999}
 #ko .chk{width:16px;height:16px;cursor:pointer}
@@ -74,6 +78,7 @@
   <button class="mv4" data-to="4">→ In Versandvorbereitung</button>
   <button class="mv5" data-to="5">→ Freigabe Versand</button>
   <button class="mv51" data-to="5.1">→ B2B Adresse kontrollieren</button>
+  <span style="margin-left:6px">Versand:</span><span id="ko-shipbtns"></span>
   <button class="sec" id="ko-none">Auswahl leeren</button>
   <button class="sec" id="ko-undo">↶ Rückgängig</button>
   <button class="sec" id="ko-reload">Neu laden</button>
@@ -87,7 +92,7 @@
   const info = t => $('#ko-info').textContent = t;
   const stat = t => $('#ko-stat').textContent = t;
 
-  let ORDERS = [], VGROUP = {}, REF = {}, PAY = {}, SHIP = {}, SEL = new Set(), LAST = null, FOLD = {}, CHIP = 'Alle', lastClick = null;
+  let ORDERS = [], VGROUP = {}, REF = {}, PAY = {}, SHIP = {}, CTRY = {}, SEL = new Set(), LAST = null, FOLD = {}, CHIP = 'Alle', lastClick = null;
   try { FOLD = JSON.parse(localStorage.koFold || '{}'); } catch (e) {}
 
   async function pages(base) {
@@ -97,11 +102,12 @@
   }
   async function loadMeta() {
     if (Object.keys(REF).length) return;
-    const [refs, pays, ships] = await Promise.all([api('/rest/orders/referrers'), api('/rest/payments/methods'), api('/rest/orders/shipping/presets')]);
+    const [refs, pays, ships, ctry] = await Promise.all([api('/rest/orders/referrers'), api('/rest/payments/methods'), api('/rest/orders/shipping/presets'), api('/rest/orders/shipping/countries')]);
     const arr = x => Array.isArray(x) ? x : Array.isArray(x && x.entries) ? x.entries : Object.values(x || {});
     arr(refs).forEach(r => REF[Number(r.id)] = r.name || r.backendName);
     arr(pays).forEach(p => PAY[p.id] = p.name);
     arr(ships).forEach(s => { if (s && s.id) SHIP[s.id] = s.backendName; });
+    arr(ctry).forEach(c => CTRY[c.id] = c.isoCode2);
   }
   async function loadGroups(vids) {
     const need = vids.filter(v => !(v in VGROUP));
@@ -121,11 +127,15 @@
       const its = o.orderItems.filter(i => i.itemVariationId > 0 && i.typeId !== 6);
       const gs = [...new Set(its.map(i => VGROUP[i.itemVariationId] || 'Sonstige'))];
       o._grp = gs.length === 1 ? gs[0] : gs.length ? 'Gemischt' : 'Sonstige';
-      const a = (o.addresses || []).find(a => a.pivot && a.pivot.typeId == 1) || (o.addresses || [])[0] || {};
-      o._name = [a.name1, [a.name2, a.name3].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
-      o._addr = [[a.address1, a.address2].filter(Boolean).join(' '), [a.postalCode, a.town].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+      const adr = t => (o.addresses || []).find(a => a.pivot && a.pivot.typeId == t);
+      const bill = adr(1) || {}, a = adr(2) || bill;
+      const nm = x => [x.name1, [x.name2, x.name3].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+      o._name = nm(a); o._bill = nm(bill) !== o._name ? nm(bill) : '';
+      const cc = CTRY[a.countryId] || '';
+      o._addr = [[a.address1, a.address2].filter(Boolean).join(' '), [a.postalCode, a.town].filter(Boolean).join(' ') + (cc && cc !== 'DE' ? ' · ' + cc : '')].filter(Boolean).join(', ');
+      o._abroad = cc && cc !== 'DE';
       const prop = t => ((o.properties || []).find(p => p.typeId == t) || {}).value;
-      o._ext = prop(7) || ''; o._pay = PAY[prop(3)] || ''; o._ship = SHIP[prop(2)] || '';
+      o._ext = prop(7) || ''; o._pay = PAY[prop(3)] || ''; o._shipId = String(prop(2) || '');
       o._ref = REF[Number(o.referrerId)] || String(o.referrerId);
       const am = (o.amounts || []).find(a => a.isSystemCurrency) || (o.amounts || [])[0] || {};
       o._sum = am.invoiceTotal ?? am.grossTotal ?? 0;
@@ -134,7 +144,7 @@
       o._items = o.orderItems.filter(i => i.typeId !== 6);
       o._txt = [o.id, o._ext, o._name, o._addr, o._ref, ...o._items.map(i => i.orderItemName)].join(' ').toLowerCase();
     });
-    buildChips(); render();
+    buildChips(); buildShipBtns(); render(); count();
     info(`${ORDERS.length} Aufträge · Stand ${new Date().toLocaleTimeString().slice(0, 5)}`);
   }
 
@@ -165,16 +175,17 @@
         if (!os.length) body = '<div class="empty">keine Aufträge</div>';
         else {
           const grs = ORDER.filter(g => os.some(o => o._grp === g));
-          body = `<table><thead><tr><th style="width:22px"><input type="checkbox" class="chk" data-all="${b.id}"></th><th>Datum</th><th>Auftrag</th><th>Extern</th><th>Rechnungsadresse</th><th>Menge</th><th>Betrag</th><th>Herkunft</th><th>Zahlung</th><th>Versand</th><th>Artikel</th></tr></thead><tbody>` +
+          body = `<table><thead><tr><th style="width:22px"><input type="checkbox" class="chk" data-all="${b.id}"></th><th>Datum</th><th>Auftrag</th><th>Lieferadresse</th><th>Betrag</th><th>Herkunft</th><th>Versand</th><th>Artikel</th></tr></thead><tbody>` +
             grs.map(g => {
               const list = os.filter(o => o._grp === g).sort((a, c) => String(a._date).localeCompare(String(c._date)));
-              return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="10">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
+              return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="7">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
                 list.map(o => `<tr class="o${SEL.has(o.id) ? ' sel' : ''}" data-id="${o.id}"><td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>
                   <td class="nw">${esc(String(o._date).slice(0, 10).split('-').reverse().join('.'))} ${esc(String(o._date).slice(11, 16))}</td>
-                  <td class="nw"><b>${o.id}</b></td><td class="nw">${esc(o._ext.slice(0, 22))}</td>
-                  <td>${esc(o._name)}<div class="it">${esc(o._addr)}</div></td>
-                  <td class="r">${o._qty}</td><td class="r">${eur(o._sum)}</td>
-                  <td class="nw">${esc(o._ref)}</td><td class="nw">${esc(o._pay)}</td><td class="nw">${esc(o._ship)}</td>
+                  <td class="nw"><b>${o.id}</b></td>
+                  <td><b style="font-weight:600">${esc(o._name)}</b><div class="it${o._abroad ? ' ab' : ''}">${esc(o._addr)}</div>${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}</td>
+                  <td class="r">${eur(o._sum)}</td>
+                  <td class="nw">${esc(o._ref)}</td>
+                  <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select></td>
                   <td>${o._items.map(itemLine).join('')}</td></tr>`).join('');
             }).join('') + '</tbody></table>';
         }
@@ -187,7 +198,7 @@
 
   function count() {
     $('#ko-n').textContent = SEL.size;
-    root.querySelectorAll('header button[data-to]').forEach(b => b.disabled = !SEL.size);
+    root.querySelectorAll('header button[data-to],#ko-shipbtns button').forEach(b => b.disabled = !SEL.size);
   }
   function wire() {
     const rows = [...root.querySelectorAll('tr.o')];
@@ -204,6 +215,7 @@
         lastClick = idx; count();
       };
     });
+    root.querySelectorAll('select.shp').forEach(sel => { sel.onclick = e => e.stopPropagation(); sel.onchange = () => setShip(+sel.closest('tr').dataset.id, sel.value, sel); });
     root.querySelectorAll('input[data-grp]').forEach(cb => cb.onchange = () => {
       let tr = cb.closest('tr').nextElementSibling;
       while (tr && tr.classList.contains('o')) { const id = +tr.dataset.id; cb.checked ? SEL.add(id) : SEL.delete(id); tr.classList.toggle('sel', cb.checked); tr.querySelector('.oc').checked = cb.checked; tr = tr.nextElementSibling; }
@@ -217,6 +229,25 @@
     root.querySelectorAll('h2[data-fold]').forEach(h => h.onclick = () => { const k = h.dataset.fold; FOLD[k] = !FOLD[k]; try { localStorage.koFold = JSON.stringify(FOLD); } catch (e) {} render(); });
   }
 
+  async function setShip(id, profile, sel) {
+    const o = ORDERS.find(x => x.id == id); if (!o || !profile) return false;
+    if (sel) sel.className = 'shp saving';
+    try {
+      await api('/rest/orders/' + id, { method: 'PUT', body: JSON.stringify({ properties: [{ typeId: 2, value: String(profile) }] }) });
+      o._shipId = String(profile);
+      if (sel) { sel.className = 'shp ok' + (SHIP[profile] === 'Warenpost' ? ' wp' : ''); setTimeout(() => sel.className = 'shp' + (SHIP[profile] === 'Warenpost' ? ' wp' : ''), 900); }
+      stat(`✔ ${id}: Versand → ${SHIP[profile]}`); return true;
+    } catch (e) { if (sel) sel.className = 'shp err'; stat(`✖ ${id}: ${e.message}`); return false; }
+  }
+  function buildShipBtns() {
+    $('#ko-shipbtns').innerHTML = Object.entries(SHIP).map(([id, n]) => `<button class="sec" data-ship="${id}" style="margin-left:4px">${esc(n)}</button>`).join('');
+    $('#ko-shipbtns').querySelectorAll('button').forEach(b => b.onclick = async () => {
+      if (!SEL.size) return stat('⚠ Erst Aufträge markieren.');
+      let ok = 0; const ids = [...SEL];
+      for (const id of ids) { stat(`Versand ${ok + 1}/${ids.length} …`); if (await setShip(id, b.dataset.ship)) ok++; }
+      render(); stat(`✔ ${ok}/${ids.length} Aufträge auf ${SHIP[b.dataset.ship]} gesetzt`);
+    });
+  }
   async function move(ids, to, undoable = true) {
     const name = (BLOCKS.find(b => b.id == to) || {}).name || to;
     const prev = []; let ok = 0; const errs = [];
