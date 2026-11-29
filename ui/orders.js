@@ -82,7 +82,8 @@
 #ko .modal .cnt{float:right;color:#999}
 #ko .modal .act{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
 #ko .modal .msg{margin-top:8px;font-weight:600}
-#ko button.doc{padding:3px 8px;margin-right:3px;background:#24475a;color:#fff;font-size:13px;font-weight:800;line-height:1.2;border-radius:4px}#ko button.doc[data-doc=invoice]{background:#2e7d9a}#ko button.doc:hover{filter:brightness(1.2)}#ko button.doc.busy{background:#d6a100}#ko button.doc.err{background:#c00000}
+#ko button.doc{padding:3px 8px;margin-right:3px;background:#24475a;color:#fff;font-size:13px;font-weight:800;line-height:1.2;border-radius:4px}#ko button.doc[data-doc=invoice]{background:#2e7d9a}#ko .nodoc{display:inline-block;width:27px;text-align:center;color:#aab}
+#ko button.doc:hover{filter:brightness(1.2)}#ko button.doc.busy{background:#d6a100}#ko button.doc.err{background:#c00000}
 #ko a.oid{font-weight:700;color:#1d2a33;text-decoration:none;border-bottom:1px dotted #2e7d9a}#ko a.oid:hover{color:#2e7d9a}
 #ko .modal .box.pdf{width:min(1000px,94vw);height:92vh;display:flex;flex-direction:column;padding:12px 16px}
 #ko .modal .box.pdf .ph{display:flex;align-items:center;gap:12px;margin-bottom:8px}#ko .modal .box.pdf h3{margin:0}
@@ -274,7 +275,7 @@
                   <td class="r">${eur(o._sum)}</td>
                   <td class="nw">${esc(o._ref)}${o._invoice ? '<div class="red">Rechnung</div>' : ''}</td>
                   <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select></td>
-                  <td class="nw"><button class="doc" data-doc="invoice" title="Rechnung öffnen/erstellen">R</button><button class="doc" data-doc="delivery_note" title="Lieferschein öffnen/erstellen">L</button></td>
+                  <td class="nw">${/amazon|otto/i.test(o._ref) ? '<span class="nodoc" title="Rechnung erstellt der Marktplatz">–</span>' : '<button class="doc" data-doc="invoice" title="Rechnung öffnen/erstellen">R</button>'}<button class="doc" data-doc="delivery_note" title="Lieferschein öffnen/erstellen">L</button></td>
                   <td>${o._items.map(itemLine).join('')}</td></tr>`).join('');
             }).join('') + '</tbody></table>';
         }
@@ -340,7 +341,7 @@
     let m = null;
     try {
       let d = await findDoc(id, type);
-      if (!d && type === 'invoice' && o && /amazon/i.test(o._ref) && !confirm(`Amazon-Auftrag ${id}: Plenty-Rechnung erzeugen?`)) { btn.className = 'doc'; return; }
+      if (type === 'invoice' && o && /amazon|otto/i.test(o._ref)) { btn.className = 'doc'; stat('Keine Rechnung: ' + o._ref + ' erstellt die Rechnung selbst.'); return; }
       m = pdfModal(`${label} · Auftrag ${id}`);
       const st = t => m.querySelector('.pst').textContent = t;
       if (!d || d.status === 'pending') {
