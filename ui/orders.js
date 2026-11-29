@@ -141,25 +141,30 @@
   }
   async function loadMeta() {
     if (Object.keys(REF).length) return;
+    try { const c = JSON.parse(localStorage.koMeta || 'null'); if (c && Date.now() - c.t < 864e5 && Object.keys(c.SHIP || {}).length) { Object.assign(REF, c.REF); Object.assign(PAY, c.PAY); Object.assign(PAYKEY, c.PAYKEY); Object.assign(SHIP, c.SHIP); Object.assign(CTRY, c.CTRY); return; } } catch (e) {}
     const [refs, pays, ships, ctry] = await Promise.all([api('/rest/orders/referrers'), api('/rest/payments/methods'), api('/rest/orders/shipping/presets'), api('/rest/orders/shipping/countries')]);
     const arr = x => Array.isArray(x) ? x : Array.isArray(x && x.entries) ? x.entries : Object.values(x || {});
     arr(refs).forEach(r => REF[Number(r.id)] = r.name || r.backendName);
     arr(pays).forEach(p => { PAY[p.id] = p.name; PAYKEY[p.id] = p.paymentKey; });
     arr(ships).forEach(s => { if (s && s.id) SHIP[s.id] = s.backendName; });
     arr(ctry).forEach(c => CTRY[c.id] = c.isoCode2);
+    try { localStorage.koMeta = JSON.stringify({ t: Date.now(), REF, PAY, PAYKEY, SHIP, CTRY }); } catch (e) {}
   }
   async function loadGroups(vids) {
     const need = vids.filter(v => !(v in VGROUP));
     if (!need.length) return;
-    let vs = [];
-    for (let i = 0; i < need.length; i += 100) { const j = await api('/rest/items/variations?itemsPerPage=250&with=properties&id=' + need.slice(i, i + 100).join(',')); vs = vs.concat(j.entries || []); }
+    const chunks = []; for (let i = 0; i < need.length; i += 100) chunks.push(need.slice(i, i + 100));
+    const res = await Promise.all(chunks.map(c => api('/rest/items/variations?itemsPerPage=250&with=properties&id=' + c.join(','))));
+    let vs = res.flatMap(j => j.entries || []);
     need.forEach(id => { VGROUP[id] = 'Sonstige'; });
     vs.forEach(v => { const p = (v.properties || []).find(x => x.propertyId == 37); const val = p && p.relationValues && p.relationValues[0] && p.relationValues[0].value; VGROUP[v.id] = GROUPS[val] || 'Sonstige'; });
+    try { localStorage.koVG = JSON.stringify({ t: Date.now(), m: VGROUP }); } catch (e) {}
   }
   async function load() {
     info('Lade Aufträge …'); SEL.clear();
-    await loadMeta();
-    ORDERS = await pages('/rest/orders?statusFrom=4&statusTo=6.1&itemsPerPage=250&with[]=addresses');
+    if (!Object.keys(VGROUP).length) { try { const c = JSON.parse(localStorage.koVG || 'null'); if (c && Date.now() - c.t < 432e5) Object.assign(VGROUP, c.m); } catch (e) {} }
+    const [, os] = await Promise.all([loadMeta(), pages('/rest/orders?statusFrom=4&statusTo=6.1&itemsPerPage=250&with[]=addresses')]);
+    ORDERS = os;
     ORDERS = ORDERS.filter(o => BLOCKS.some(b => b.id == o.statusId));
     await loadGroups([...new Set(ORDERS.flatMap(o => o.orderItems.map(i => i.itemVariationId).filter(x => x > 0)))]);
     ORDERS.forEach(o => {
