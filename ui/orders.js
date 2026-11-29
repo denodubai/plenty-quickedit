@@ -90,6 +90,9 @@
 #ko .modal .box.pdf iframe{flex:1;border:1px solid #d5dde1;border-radius:4px;width:100%}
 #ko a.btnl{padding:6px 11px;border-radius:4px;background:#45606d;color:#fff;text-decoration:none}
 #ko button.doc.has{background:#d9f5df}
+#ko .note{background:#fff6b3;border-left:4px solid #e0b000;padding:4px 7px;margin-top:4px;font-size:12px;white-space:normal;max-width:420px;border-radius:3px}
+#ko .note.int{background:#e8f1ff;border-left-color:#2e7d9a}
+#ko .chips button.notechip{background:#b38600}#ko .chips button.notechip.on{background:#e0b000;color:#000}
 #ko .red{color:#c00000!important;font-weight:700}
 #ko .it.ab{color:#b05a00;font-weight:600}
 #ko select.shp{padding:3px 4px;border:1px solid #b9c4ca;border-radius:4px;font:inherit;background:#fff}
@@ -174,6 +177,7 @@
       o._txt = [o.id, o._ext, o._name, o._addr, o._ref, ...o._items.map(i => i.orderItemName)].join(' ').toLowerCase();
     });
     buildChips(); buildShipBtns(); render(); count();
+    loadNotes();
     info(`${ORDERS.length} Aufträge · Stand ${new Date().toLocaleTimeString().slice(0, 5)}`);
   }
 
@@ -208,12 +212,25 @@
     if (/amazon/i.test(o._ref) && /b2b/i.test(o._ref) && !s(a.name1)) w.push('Firma fehlt');
     return { e, w };
   }
+  // Notizen (Kundenhinweis aus WooCommerce etc. = Plenty-Notizen am Auftrag)
+  async function loadNotes() {
+    const todo = ORDERS.filter(o => !o._notesLoaded);
+    for (let i = 0; i < todo.length; i += 8) {
+      await Promise.all(todo.slice(i, i + 8).map(async o => {
+        try { const j = await api('/rest/comments/order/' + o.id); o._notes = (Array.isArray(j) ? j : j.entries || []).filter(c => String(c.text || '').trim()); } catch (e) { o._notes = []; }
+        o._notesLoaded = true;
+      }));
+    }
+    if (ORDERS.some(o => o._notes && o._notes.length)) { buildChips(); render(); }
+  }
+  const noteHtml = o => (o._notes || []).map(c => `<div class="note${c.userId ? ' int' : ''}"><b>${c.userId ? '🗒 Interne Notiz' : '📝 Kundenhinweis'}:</b> ${esc(dec(String(c.text).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''))).replace(/\n+/g, '<br>')}</div>`).join('');
   function buildChips() {
     const cnt = {}; ORDERS.filter(o => o.statusId == 5).forEach(o => cnt[o._grp] = (cnt[o._grp] || 0) + 1);
-    const nErr = ORDERS.filter(o => o._err && o._err.e.length).length;
+    const nErr = ORDERS.filter(o => o._err && o._err.e.length).length, nNote = ORDERS.filter(o => o._notes && o._notes.length).length;
     $('#ko-chips').innerHTML = '<span>Gruppe:</span>' + ['Alle', ...ORDER.filter(g => cnt[g])].map(g =>
       `<button data-g="${esc(g)}" class="${g === CHIP ? 'on' : ''}">${esc(g)}${g === 'Alle' ? '' : ' (' + cnt[g] + ')'}</button>`).join('') +
-      (nErr ? `<button data-g="ERROR" class="errchip${CHIP === 'ERROR' ? ' on' : ''}">⚠ ERROR Adresse (${nErr})</button>` : '');
+      (nErr ? `<button data-g="ERROR" class="errchip${CHIP === 'ERROR' ? ' on' : ''}">⚠ ERROR Adresse (${nErr})</button>` : '') +
+      (nNote ? `<button data-g="NOTE" class="notechip${CHIP === 'NOTE' ? ' on' : ''}">📝 mit Notiz (${nNote})</button>` : '');
     $('#ko-chips').querySelectorAll('button').forEach(b => b.onclick = () => { CHIP = b.dataset.g; buildChips(); render(); });
   }
 
@@ -236,7 +253,7 @@
     const parts = q ? q.split(',').map(s => s.trim()).filter(Boolean) : [];
     const html = BLOCKS.map(b => {
       let os = ORDERS.filter(o => o.statusId == b.id);
-      if (CHIP === 'ERROR') os = os.filter(o => o._err && o._err.e.length); else if (CHIP !== 'Alle') os = os.filter(o => o._grp === CHIP);
+      if (CHIP === 'ERROR') os = os.filter(o => o._err && o._err.e.length); else if (CHIP === 'NOTE') os = os.filter(o => o._notes && o._notes.length); else if (CHIP !== 'Alle') os = os.filter(o => o._grp === CHIP);
       if (parts.length) os = os.filter(o => parts.some(p => o._txt.includes(p)));
       const folded = FOLD[b.id];
       let body = '';
@@ -251,7 +268,7 @@
                 list.map(o => `<tr class="o${SEL.has(o.id) ? ' sel' : ''}${o._err.e.length ? ' bad' : ''}" data-id="${o.id}"><td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>
                   <td class="nw"><a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_top" title="Auftrag in Plenty öffnen">${o.id}</a></td>
                   <td class="nw">${extCell(o)}</td>
-                  <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}<div style="font-weight:600">${esc(o._name)}</div><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}</td>
+                  <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}<div style="font-weight:600">${esc(o._name)}</div><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}${noteHtml(o)}</td>
                   <td class="r">${eur(o._sum)}</td>
                   <td class="nw">${esc(o._ref)}${o._invoice ? '<div class="red">Rechnung</div>' : ''}</td>
                   <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select></td>
