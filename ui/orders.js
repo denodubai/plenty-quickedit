@@ -17,6 +17,7 @@
     return j;
   };
   const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const dec = s => String(s ?? '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
   const eur = n => (Number(n) || 0).toFixed(2).replace('.', ',') + ' €';
 
   const BLOCKS = [
@@ -56,7 +57,7 @@
 #ko tr.grp td{background:#eef3f6;font-weight:700;border-top:2px solid #c9d4da}
 #ko tr.o:hover td{background:#f3f9fc}#ko tr.o.sel td{background:#e3f1ff}
 #ko td.r{text-align:right;white-space:nowrap}#ko td.nw{white-space:nowrap}
-#ko .it{color:#33505e;font-size:12px;white-space:nowrap}
+#ko .it{color:#33505e;font-size:12px;white-space:nowrap;max-width:520px;overflow:hidden;text-overflow:ellipsis}
 #ko .it b{color:#1d2a33}
 #ko .neg{color:#999}
 #ko .chk{width:16px;height:16px;cursor:pointer}
@@ -105,7 +106,9 @@
   async function loadGroups(vids) {
     const need = vids.filter(v => !(v in VGROUP));
     if (!need.length) return;
-    const vs = await pages('/rest/items/variations?itemsPerPage=250&with=properties');
+    let vs = [];
+    for (let i = 0; i < need.length; i += 100) { const j = await api('/rest/items/variations?itemsPerPage=250&with=properties&id=' + need.slice(i, i + 100).join(',')); vs = vs.concat(j.entries || []); }
+    need.forEach(id => { VGROUP[id] = 'Sonstige'; });
     vs.forEach(v => { const p = (v.properties || []).find(x => x.propertyId == 37); const val = p && p.relationValues && p.relationValues[0] && p.relationValues[0].value; VGROUP[v.id] = GROUPS[val] || 'Sonstige'; });
   }
   async function load() {
@@ -143,10 +146,10 @@
   }
 
   function itemLine(i) {
-    const n = (i.orderItemName || '').replace(/^\[[^\]]*\]/, '');
+    const n = dec(i.orderItemName).replace(/^\[[^\]]*\]/, '');
     const nr = ((i.orderItemName || '').match(/^\[([^\]]*)\]/) || [])[1] || '';
     if (!(i.itemVariationId > 0)) return `<div class="it neg">${i.quantity}× ${esc(n.slice(0, 70))} · ${eur(i.amounts && i.amounts[0] && i.amounts[0].priceGross * i.quantity)}</div>`;
-    return `<div class="it"><b>${i.quantity}×</b> ${esc(nr)} · ${esc(n.slice(0, 80))}${i.attributeValues ? ' · <i>' + esc(i.attributeValues) + '</i>' : ''}</div>`;
+    return `<div class="it"><b>${i.quantity}×</b> ${esc(nr)} · ${esc(n.slice(0, 60))}${i.attributeValues ? ' · <i>' + esc(i.attributeValues) + '</i>' : ''}</div>`;
   }
 
   function render() {
@@ -162,7 +165,7 @@
         if (!os.length) body = '<div class="empty">keine Aufträge</div>';
         else {
           const grs = ORDER.filter(g => os.some(o => o._grp === g));
-          body = `<table><thead><tr><th style="width:22px"><input type="checkbox" class="chk" data-all="${b.id}"></th><th>Datum</th><th>Auftrag</th><th>Extern</th><th>Rechnungsadresse</th><th>Artikel</th><th>Menge</th><th>Betrag</th><th>Herkunft</th><th>Zahlung</th><th>Versand</th></tr></thead><tbody>` +
+          body = `<table><thead><tr><th style="width:22px"><input type="checkbox" class="chk" data-all="${b.id}"></th><th>Datum</th><th>Auftrag</th><th>Extern</th><th>Rechnungsadresse</th><th>Menge</th><th>Betrag</th><th>Herkunft</th><th>Zahlung</th><th>Versand</th><th>Artikel</th></tr></thead><tbody>` +
             grs.map(g => {
               const list = os.filter(o => o._grp === g).sort((a, c) => String(a._date).localeCompare(String(c._date)));
               return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="10">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
@@ -170,9 +173,9 @@
                   <td class="nw">${esc(String(o._date).slice(0, 10).split('-').reverse().join('.'))} ${esc(String(o._date).slice(11, 16))}</td>
                   <td class="nw"><b>${o.id}</b></td><td class="nw">${esc(o._ext.slice(0, 22))}</td>
                   <td>${esc(o._name)}<div class="it">${esc(o._addr)}</div></td>
-                  <td>${o._items.map(itemLine).join('')}</td>
                   <td class="r">${o._qty}</td><td class="r">${eur(o._sum)}</td>
-                  <td class="nw">${esc(o._ref)}</td><td class="nw">${esc(o._pay)}</td><td class="nw">${esc(o._ship)}</td></tr>`).join('');
+                  <td class="nw">${esc(o._ref)}</td><td class="nw">${esc(o._pay)}</td><td class="nw">${esc(o._ship)}</td>
+                  <td>${o._items.map(itemLine).join('')}</td></tr>`).join('');
             }).join('') + '</tbody></table>';
         }
       }
