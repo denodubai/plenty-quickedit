@@ -304,15 +304,16 @@
     const options = [];
     if (mail) options.push({ typeId: 2, subTypeId: 4, value: mail, priority: 0 });
     if ($('#n-tel').value.trim()) options.push({ typeId: 1, subTypeId: 4, value: $('#n-tel').value.trim(), priority: 0 });
-    const c = await api('/rest/accounts/contacts', { method: 'POST', body: JSON.stringify({ typeId: 1, classId: Number($('#n-class').value) || 1, firstName: $('#n-vn').value.trim(), lastName: $('#n-nn').value.trim() || firma, gender: $('#n-gender').value || null, lang: 'de', plentyId: PLENTY_ID, referrerId: 0, options }) });
+    const ziel = Math.round(num($('#n-ziel').value));
+    const c = await api('/rest/accounts/contacts', { method: 'POST', body: JSON.stringify({ typeId: 1, classId: Number($('#n-class').value) || 1, firstName: $('#n-vn').value.trim(), lastName: $('#n-nn').value.trim() || firma, gender: $('#n-gender').value || null, lang: 'de', plentyId: PLENTY_ID, referrerId: 0, timeForPaymentAllowedDays: ziel, options, accounts: accountId ? [{ id: accountId }] : [] }) });
     const contactId = c.id;
     let linkWarn = '';
     if (accountId) {
-      // Kontakt mit Firma verknüpfen (Plenty-Route wird nacheinander probiert)
+      // Kontakt mit Firma verknüpfen (PUT /rest/accounts/contacts/{id} mit accounts:[{id}]) und prüfen
       let linked = false;
-      for (const [url, m, b] of [[`/rest/accounts/${accountId}/contacts/${contactId}`, 'POST', {}], [`/rest/accounts/${accountId}/contacts`, 'POST', { contactId }], [`/rest/accounts/contacts/${contactId}`, 'PUT', { accountId }]]) {
-        try { await api(url, { method: m, body: JSON.stringify(b) }); const chk = await api(`/rest/accounts/${accountId}/contacts`); if (arr(chk).some(x => x.id == contactId)) { linked = true; break; } } catch (e) {}
-      }
+      const isLinked = async () => { try { return arr(await api(`/rest/accounts/${accountId}/contacts`)).some(x => x.id == contactId); } catch (e) { return false; } };
+      linked = await isLinked();
+      if (!linked) { try { await api(`/rest/accounts/contacts/${contactId}`, { method: 'PUT', body: JSON.stringify({ accounts: [{ id: accountId }], timeForPaymentAllowedDays: ziel }) }); } catch (e) {} linked = await isLinked(); }
       if (!linked) linkWarn = 'Hinweis: Firma wurde angelegt, aber nicht automatisch mit dem Kontakt verknüpft (in der Adresse steht die Firma trotzdem).';
     }
     busy('Lege Adressen an …');
@@ -400,6 +401,7 @@
         <button id="d-pdf">📄 ${dname} anzeigen</button>
         <button class="warn" id="d-mail">✉ ${dname} per E-Mail senden</button>
         ${isOffer ? '' : '<button class="sec" id="d-inv">🧾 Rechnung anzeigen</button>'}
+        <a class="btnl" href="/plenty/terra/order/order-ui/${order.id}" target="_blank" rel="noopener" style="padding:7px 13px;border-radius:5px;background:#173f52;color:#fff;text-decoration:none;font-weight:600">↗ ${isOffer ? 'Angebot' : 'Auftrag'} ${order.id} in Plenty öffnen</a>
         <button class="sec" id="d-new">＋ Neuer Vorgang</button>
       </div><div class="msg" id="d-msg"></div>`;
     box.scrollIntoView({ behavior: 'smooth' });
