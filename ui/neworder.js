@@ -124,7 +124,7 @@
     <div><label>Zahlungsart</label><select id="f-pay"></select></div>
     <div><label>Versand</label><select id="f-ship"></select></div>
     <div><label>Status</label><select id="f-status"></select></div>
-    <div><label>Kunden-Referenz / Bestellnr. (optional)</label><input id="f-ref"></div>
+    <div><label id="f-ref-l"><b>Externe Bestell-ID</b> (Bestellnummer des Kunden)</label><input id="f-ref" placeholder="z. B. 40012 / PO-4711" style="border:2px solid #d68a00;font-weight:600"></div>
    </div>
    <label>Notiz zum Auftrag (optional, intern)</label><textarea id="f-note" rows="2"></textarea>
    <div class="actions"><button class="ok" id="f-go" style="font-size:15px;padding:10px 22px">Angebot erstellen</button><button class="sec" id="f-reset">Alles leeren</button></div>
@@ -158,6 +158,7 @@
     const def = t === '7' ? '2' : '5';
     $('#f-status').innerHTML = ids.map(i => { const s = STATUSES.find(x => String(x.id) === i); return `<option value="${i}"${i === def ? ' selected' : ''}>${i} | ${esc(s ? s.name : '')}</option>`; }).join('');
     $('#f-go').textContent = t === '7' ? 'Angebot erstellen' : 'Auftrag erstellen';
+    $('#f-ref-l').innerHTML = '<b>Externe Bestell-ID</b> ' + (t === '7' ? '(optional)' : '<span style="color:#c00000">* Pflicht bei Auftrag</span>');
   }
   $('#f-type').onchange = fillStatus; fillStatus();
 
@@ -336,6 +337,7 @@
     if (bill) errs.push(...addrErrors(bill, 'Rechnung')); else errs.push('Adresse fehlt.');
     if (ship) errs.push(...addrErrors(ship, 'Lieferung'));
     if (!POS.length) errs.push('Keine Artikel.');
+    if (!isOffer && !$('#f-ref').value.trim()) { errs.push('Externe Bestell-ID fehlt (Pflicht bei Auftrag).'); $('#f-ref').classList.add('bad'); } else $('#f-ref').classList.remove('bad');
     POS.forEach(p => { if (!(p.qty > 0)) errs.push(p.number + ': Menge fehlt'); if (!(p.price > 0)) errs.push(p.number + ': Preis darf nicht 0 sein'); });
     if (errs.length) return msg('✖ Bitte prüfen:\n• ' + errs.join('\n• '), 'err');
     $('#f-go').disabled = true;
@@ -395,6 +397,7 @@
     const dname = isOffer ? 'Angebot' : 'Auftragsbestätigung';
     const box = $('#c-done'); box.style.display = '';
     box.innerHTML = `<h2>✔ ${isOffer ? 'Angebot' : 'Auftrag'} <a href="/plenty/terra/order/order-ui/${order.id}" target="_blank" rel="noopener">${order.id}</a> erstellt</h2>
+      ${$('#f-ref').value.trim() ? `<div>Externe Bestell-ID: <b>${esc($('#f-ref').value.trim())}</b></div>` : ''}
       <div>Kunde: <b>${esc(cust.name)}</b> (Kunde ${cust.contactId})${cust.email ? ' · ' + esc(cust.email) : ''}</div>
       ${cust.linkWarn ? `<div class="err" style="margin-top:6px">${esc(cust.linkWarn)}</div>` : ''}
       <div class="actions">
