@@ -125,7 +125,7 @@
     <div><label>Zahlungsart</label><select id="f-pay"></select></div>
     <div><label>Versand</label><select id="f-ship"></select></div>
     <div><label>Status</label><select id="f-status"></select></div>
-    <div><label id="f-ref-l"><b>Externe Bestell-ID</b> (Bestellnummer des Kunden)</label><input id="f-ref" placeholder="z. B. 40012 / PO-4711" style="border:2px solid #d68a00;font-weight:600"></div>
+    <div><label id="f-ref-l"><b>Externe Bestell-ID</b> (Bestellnummer des Kunden)</label><input id="f-ref" placeholder="Bestellnummer des Kunden, falls vorhanden" style="border:2px solid #d68a00;font-weight:600;padding:6px 8px"></div>
    </div>
    <label>Notiz zum Auftrag (optional, intern)</label><textarea id="f-note" rows="2"></textarea>
    <div class="actions"><button class="ok" id="f-go" style="font-size:15px;padding:10px 22px">Angebot erstellen</button><button class="sec" id="f-reset">Alles leeren</button></div>
@@ -157,9 +157,9 @@
     const t = $('#f-type').value;
     const ids = t === '7' ? ['2'] : ['3', '5', '5.1', '4'];
     const def = t === '7' ? '2' : '5';
-    $('#f-status').innerHTML = ids.map(i => { const s = STATUSES.find(x => String(x.id) === i); return `<option value="${i}"${i === def ? ' selected' : ''}>${i} | ${esc(s ? s.name : '')}</option>`; }).join('');
+    $('#f-status').innerHTML = ids.map(i => { const s = STATUSES.find(x => String(x.id) === i); const nm = String(s ? s.name : '').replace(/^\s*[\d.]+\s*\|\s*/, ''); return `<option value="${i}"${i === def ? ' selected' : ''}>${i} | ${esc(nm)}</option>`; }).join('');
     $('#f-go').textContent = t === '7' ? 'Angebot erstellen' : 'Auftrag erstellen';
-    $('#f-ref-l').innerHTML = '<b>Externe Bestell-ID</b> ' + '<span style="color:#c00000">– bitte eintragen, falls der Kunde eine hat</span>';
+    $('#f-ref-l').innerHTML = '<b style="color:#c00000">Externe Bestell-ID</b>';
   }
   $('#f-type').onchange = fillStatus; fillStatus();
 
