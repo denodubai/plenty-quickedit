@@ -375,6 +375,13 @@
       if (MODE === 'new') cust = await createCustomer(bill, ship);
       else {
         const nz = Math.round(num($('#e-ziel').value)), nv = Math.round(num($('#e-valuta').value));
+        // Kein Firmen-Datensatz, aber Firma in der Rechnungsadresse → Firma anlegen und verknüpfen (Plenty nimmt Zahlungsziel von der Firma)
+        if (!cust.accountId && bill && bill.name1) {
+          busy('Lege Firma an …', bill.name1);
+          const acc = await api('/rest/accounts', { method: 'POST', body: JSON.stringify({ companyName: bill.name1, timeForPaymentAllowedDays: nz, valuta: nv }) });
+          await api('/rest/accounts/contacts/' + cust.contactId, { method: 'PUT', body: JSON.stringify({ accounts: [{ id: acc.id }] }) }).catch(() => {});
+          cust.accountId = acc.id; cust.ziel = -1;
+        }
         if (nz !== cust.ziel || nv !== cust.valuta) {
           busy('Speichere Zahlungsziel …');
           if (cust.accountId) await api('/rest/accounts/' + cust.accountId, { method: 'PUT', body: JSON.stringify({ timeForPaymentAllowedDays: nz, valuta: nv }) });
@@ -402,6 +409,9 @@
         relations: [{ referenceType: 'contact', referenceId: cust.contactId, relation: 'receiver' }],
         orderItems: items,
       }) });
+      // Zahlungsziel direkt am Auftrag (für Dokumente/E-Mail)
+      const pz = MODE === 'new' ? Math.round(num($('#n-ziel').value)) : cust.ziel, pvd = MODE === 'new' ? Math.round(num($('#n-valuta').value)) : cust.valuta;
+      if (pz > 0 || pvd > 0) { try { await api('/rest/orders/' + order.id, { method: 'PUT', body: JSON.stringify({ paymentTerms: { paymentAllowedDays: pz || 0, valutaDays: pvd || 0, earlyPaymentDiscount: 0, earlyPaymentDiscountDays: 0 } }) }); } catch (e) {} }
       if ($('#f-note').value.trim()) { try { const me = await api('/rest/users/me'); await api('/rest/comments', { method: 'POST', body: JSON.stringify({ referenceType: 'order', referenceValue: order.id, text: $('#f-note').value.trim(), isVisibleForContact: false, userId: me.id }) }); } catch (e) {} }
       busy(false);
       done(order, cust, isOffer);
