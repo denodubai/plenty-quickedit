@@ -97,6 +97,7 @@
 #ko .note{background:#fff6b3;border-left:4px solid #e0b000;padding:4px 7px;margin-top:4px;font-size:12px;white-space:normal;max-width:420px;border-radius:3px}
 #ko .note.int{background:#e8f1ff;border-left-color:#2e7d9a}
 #ko .chips button.notechip{background:#b38600}#ko .chips button.notechip.on{background:#e0b000;color:#000}
+#ko #ko-busy{background:#ffe08a;color:#3a2a00;font-weight:700;padding:7px 14px;font-size:14px}
 #ko .red{color:#c00000!important;font-weight:700}
 #ko .it.ab{color:#b05a00;font-weight:600}
 #ko select.shp{padding:3px 4px;border:1px solid #b9c4ca;border-radius:4px;font:inherit;background:#fff}
@@ -462,17 +463,35 @@
       render(); stat(`✔ ${ok}/${ids.length} Aufträge auf ${SHIP[b.dataset.ship]} gesetzt`);
     });
   }
+  // Läuft gerade eine Verschiebung? Dann Neu laden / weitere Aktionen sperren
+  let BUSY = false;
+  function setBusy(on, txt) {
+    BUSY = on;
+    root.querySelectorAll('header button').forEach(b => { if (on) { b.dataset.wasDis = b.disabled ? '1' : ''; b.disabled = true; } else { b.disabled = b.dataset.wasDis === '1'; } });
+    if (!on) count();
+    let bar = $('#ko-busy');
+    if (on) { if (!bar) { bar = document.createElement('div'); bar.id = 'ko-busy'; $('#ko').insertBefore(bar, $('#ko-wrap')); } bar.textContent = txt || 'Bitte warten …'; }
+    else if (bar) bar.remove();
+  }
+  window.addEventListener('beforeunload', e => { if (BUSY) { e.preventDefault(); e.returnValue = ''; } });
   async function move(ids, to, undoable = true) {
+    if (BUSY) return;
     const name = (BLOCKS.find(b => b.id == to) || {}).name || to;
-    const prev = []; let ok = 0; const errs = [];
-    for (const id of ids) {
-      const o = ORDERS.find(x => x.id == id); if (!o || o.statusId == to) continue;
-      stat(`Schiebe ${ok + errs.length + 1}/${ids.length} nach „${name}“ …`);
-      try { await api('/rest/orders/' + id, { method: 'PUT', body: JSON.stringify({ statusId: to }) }); prev.push({ id, from: o.statusId }); o.statusId = to; ok++; }
-      catch (e) { errs.push(id + ': ' + e.message); }
-    }
+    const todo = ids.map(id => ORDERS.find(x => x.id == id)).filter(o => o && o.statusId != to);
+    const prev = []; let ok = 0, done = 0; const errs = [];
+    setBusy(true, `⏳ Verschiebe ${todo.length} Aufträge nach „${name}“ … bitte nicht neu laden`);
+    let i = 0;
+    const worker = async () => {
+      while (i < todo.length) {
+        const o = todo[i++]; const from = o.statusId;
+        try { await api('/rest/orders/' + o.id, { method: 'PUT', body: JSON.stringify({ statusId: to }) }); prev.push({ id: o.id, from }); o.statusId = to; ok++; }
+        catch (e) { errs.push(o.id + ': ' + e.message); }
+        done++; const bar = $('#ko-busy'); if (bar) bar.textContent = `⏳ Verschiebe nach „${name}“: ${done}/${todo.length} … bitte nicht neu laden`;
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, worker));
     if (undoable && prev.length) LAST = prev;
-    SEL.clear(); buildChips(); render();
+    SEL.clear(); setBusy(false); buildChips(); render();
     stat(`✔ ${ok} Auftrag/Aufträge nach „${name}“ geschoben` + (errs.length ? ` · ✖ ${errs.length} Fehler: ${errs.slice(0, 3).join(' | ')}` : ''));
   }
   root.querySelectorAll('header button[data-to]').forEach(b => b.onclick = () => {
@@ -482,13 +501,15 @@
     move([...SEL], to).catch(e => stat('✖ ' + e.message));
   });
   $('#ko-undo').onclick = async () => {
+    if (BUSY) return;
     if (!LAST) return stat('Nichts rückgängig zu machen.');
     const l = LAST; LAST = null; let ok = 0;
+    setBusy(true, `⏳ Schiebe ${l.length} Aufträge zurück … bitte nicht neu laden`);
     for (const p of l) { try { await api('/rest/orders/' + p.id, { method: 'PUT', body: JSON.stringify({ statusId: p.from }) }); const o = ORDERS.find(x => x.id == p.id); if (o) o.statusId = p.from; ok++; } catch (e) {} }
-    buildChips(); render(); stat(`↶ ${ok} Auftrag/Aufträge zurückgeschoben`);
+    setBusy(false); buildChips(); render(); stat(`↶ ${ok} Auftrag/Aufträge zurückgeschoben`);
   };
   $('#ko-none').onclick = () => { SEL.clear(); render(); };
-  $('#ko-reload').onclick = () => load().catch(e => info('Fehler: ' + e.message));
+  $('#ko-reload').onclick = () => { if (BUSY) return stat('⏳ Erst warten, bis das Verschieben fertig ist.'); load().catch(e => info('Fehler: ' + e.message)); };
   let tmr; $('#ko-q').oninput = () => { clearTimeout(tmr); tmr = setTimeout(render, 250); };
   load().catch(e => info('Fehler beim Laden: ' + e.message));
 })();
