@@ -440,7 +440,7 @@
       if (pz > 0 || pvd > 0) { try { await api('/rest/orders/' + order.id, { method: 'PUT', body: JSON.stringify({ paymentTerms: { paymentAllowedDays: pz || 0, valutaDays: pvd || 0, earlyPaymentDiscount: 0, earlyPaymentDiscountDays: 0 } }) }); } catch (e) {} }
       if ($('#f-note').value.trim()) { try { const me = await api('/rest/users/me'); await api('/rest/comments', { method: 'POST', body: JSON.stringify({ referenceType: 'order', referenceValue: order.id, text: $('#f-note').value.trim(), isVisibleForContact: false, userId: me.id }) }); } catch (e) {} }
       busy(false);
-      ORDER = { id: order.id, isOffer, cust, note: $('#f-note').value.trim() };
+      ORDER = { id: order.id, isOffer, cust, note: $('#f-note').value.trim(), status: $('#f-status').value };
       await mapItems();
       done(order, cust, isOffer);
     } catch (e) { busy(false); msg('✖ ' + e.message, 'err'); }
@@ -513,6 +513,7 @@
       if (ORDER.ship) items.push({ id: ORDER.ship.id, quantity: 1, amounts: [{ id: ORDER.ship.aid, priceOriginalGross: sc }] });
       else items.push({ typeId: 6, referrerId: 0, itemVariationId: 0, quantity: 1, orderItemName: 'Versandkosten', countryVatId: VAT_COUNTRY, vatField: 0, amounts: [{ isSystemCurrency: true, currency: 'EUR', exchangeRate: 1, priceOriginalGross: sc }] });
       await api('/rest/orders/' + ORDER.id, { method: 'PUT', body: JSON.stringify({ statusId: Number($('#f-status').value), properties: props, addressRelations: [{ typeId: 1, addressId: cust.billId }, { typeId: 2, addressId: cust.shipId || cust.billId }], orderItems: items }) });
+      ORDER.status = $('#f-status').value;
       const keep = new Set(POS.map(p => p.oid).filter(Boolean));
       for (const id of ORDER.itemIds || []) if (!keep.has(id)) await api(`/rest/orders/${ORDER.id}/items/${id}`, { method: 'DELETE' });
       const note = $('#f-note').value.trim();
@@ -542,12 +543,30 @@
         <a class="btnl" href="/plenty/terra/order/order-ui/${order.id}" target="_blank" rel="noopener" style="padding:7px 13px;border-radius:5px;background:#173f52;color:#fff;text-decoration:none;font-weight:600">↗ ${isOffer ? 'Angebot' : 'Auftrag'} ${order.id} in Plenty öffnen</a>
         <button class="sec" id="d-new">＋ Neuer Vorgang</button>
       </div>
+      ${isOffer ? '' : `<div class="sendrow" style="background:#e9f5ec;border-color:#8cc49b"><label style="margin:0;font-weight:700;color:#1d2a33">Status:</label><b id="d-stname"></b><select id="d-st" style="width:auto;min-width:260px"></select><button id="d-stset">Status setzen</button><button class="ok" id="d-ship" style="font-weight:700">🚚 Freigabe Versand</button></div>`}
       <div class="sendrow"><label for="d-to" style="margin:0;font-weight:700;color:#1d2a33">✉ ${dname} per E-Mail senden an:</label><input id="d-to" type="text" placeholder="E-Mail-Adresse(n), mehrere mit Komma"><button class="warn" id="d-mail">Senden</button></div>
       <div class="msg" id="d-msg">${info ? '<span class="good">' + esc(info) + '</span>' : ''}</div>`;
     box.scrollIntoView({ behavior: 'smooth' });
     const dm = (t, c) => box.querySelector('#d-msg').innerHTML = `<span class="${c || ''}">${t}</span>`;
     box.querySelector('#d-pdf').onclick = async () => { try { busy(dname + ' wird erstellt …'); const d = await ensureDoc(order.id, dtype); busy(false); await showPdf(d, dname + ' ' + order.id); } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); } };
     if (box.querySelector('#d-inv')) box.querySelector('#d-inv').onclick = async () => { try { busy('Rechnung wird erstellt …'); const d = await ensureDoc(order.id, 'invoice'); busy(false); await showPdf(d, 'Rechnung ' + order.id); } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); } };
+    if (!isOffer) {
+      const stName = id => { const x = STATUSES.find(y => String(y.id) === String(id)); return id + ' | ' + String(x ? x.name : '').replace(/^\s*[\d.]+\s*\|\s*/, ''); };
+      const cur = String(ORDER.status || $('#f-status').value);
+      box.querySelector('#d-stname').textContent = 'aktuell ' + stName(cur);
+      box.querySelector('#d-st').innerHTML = ['3', '4', '5', '5.1'].map(i => `<option value="${i}"${i === cur ? ' selected' : ''}>${esc(stName(i))}</option>`).join('');
+      const setSt = async st => {
+        try {
+          busy('Setze Status …', stName(st));
+          await api('/rest/orders/' + order.id, { method: 'PUT', body: JSON.stringify({ statusId: Number(st) }) });
+          busy(false); ORDER.status = st; $('#f-status').value = st;
+          box.querySelector('#d-stname').textContent = 'aktuell ' + stName(st); box.querySelector('#d-st').value = st;
+          dm('✔ Auftrag ' + order.id + ' steht jetzt auf ' + esc(stName(st)), 'good');
+        } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); }
+      };
+      box.querySelector('#d-stset').onclick = () => setSt(box.querySelector('#d-st').value);
+      box.querySelector('#d-ship').onclick = () => { if (confirm('Auftrag ' + order.id + ' auf „5 | Freigabe Versand“ setzen? Er wird dann versendet.')) setSt('5'); };
+    }
     const toInp = box.querySelector('#d-to');
     toInp.value = cust.email || '';
     api(`/rest/mail_templates/email_service/loadPreview/${TPL[dtype]}?accountType=webstore&loadAttachments=false&contacts=&orders=${order.id}&emails=&lang=de&receiver=0`)
