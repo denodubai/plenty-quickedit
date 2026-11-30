@@ -53,6 +53,8 @@
 #ko button:disabled{opacity:.45;cursor:default}
 #ko .chips{flex-basis:100%;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 #ko .chips button{background:#2b5569;padding:4px 9px}#ko .chips button.on{background:#2e9a6b;font-weight:700}
+#ko .chips button.kan{background:#3b4f7a}#ko .chips button.kan.on{background:#5b7fd6;font-weight:700}
+#ko .chips button[data-k=Alle]{font-size:15px;font-weight:800;padding:6px 16px;border:2px solid #9db6ff}
 #ko .chips button[data-g=Alle]{font-size:15px;font-weight:800;padding:6px 16px;border:2px solid #5fd39e}
 #ko .wrap{flex:1;overflow:auto;padding:10px 12px 30px}
 #ko .blk{background:#fff;border-radius:6px;margin-bottom:16px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
@@ -122,6 +124,7 @@
    <button class="sec" id="ko-reload">⟳ Neu laden</button>
   </span>
   <div class="chips" id="ko-chips"></div>
+  <div class="chips" id="ko-kan"></div>
  </header>
  <div class="wrap" id="ko-wrap"></div>
  <footer><span id="ko-info">Lade …</span><span id="ko-stat"></span><span style="margin-left:auto;color:#666">Gruppen-Kästchen = ganze Gruppe markieren · Klick auf Blocktitel = auf-/zuklappen · Shift-Klick = Bereich markieren</span></footer>
@@ -252,9 +255,22 @@
     if (changed) { buildChips(); render(); }
   }
   const noteHtml = o => (o._notes || []).map(c => `<div class="note${c.userId ? ' int' : ''}"><b>${c.userId ? '🗒 Interne Notiz' : '📝 Kundenhinweis'}:</b> ${esc(dec(String(c.text).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''))).replace(/\n+/g, '<br>')}</div>`).join('');
+  // Kanal-Filter (Herkunft)
+  const KAN = [['Amazon', /amazon/i], ['Otto', /otto/i], ['WooCommerce', /woo/i], ['Kaufland', /kaufland/i], ['eBay', /ebay/i]];
+  const kanOf = o => (KAN.find(([, re]) => re.test(o._ref)) || ['Sonstige'])[0];
+  let KANAL = 'Alle'; try { KANAL = localStorage.koKanal || 'Alle'; } catch (e) {}
+  const kanOk = o => KANAL === 'Alle' || kanOf(o) === KANAL;
+  function buildKan() {
+    const cnt = {}; ORDERS.forEach(o => { const k = kanOf(o); cnt[k] = (cnt[k] || 0) + 1; });
+    const list = ['Alle', ...KAN.map(k => k[0]), 'Sonstige'].filter(k => k === 'Alle' || cnt[k]);
+    if (!list.includes(KANAL)) KANAL = 'Alle';
+    $('#ko-kan').innerHTML = '<span>Kanal:</span>' + list.map(k => `<button data-k="${esc(k)}" class="kan${k === KANAL ? ' on' : ''}">${esc(k)}${k === 'Alle' ? ' (' + ORDERS.length + ')' : ' (' + cnt[k] + ')'}</button>`).join('');
+    $('#ko-kan').querySelectorAll('button').forEach(b => b.onclick = () => { KANAL = b.dataset.k; try { localStorage.koKanal = KANAL; } catch (e) {} buildKan(); buildChips(); render(); });
+  }
   function buildChips() {
-    const cnt = {}; ORDERS.filter(o => o.statusId == 5).forEach(o => cnt[o._grp] = (cnt[o._grp] || 0) + 1);
-    const nErr = ORDERS.filter(o => o._err && o._err.e.length).length, nNote = ORDERS.filter(o => o._notes && o._notes.length).length;
+    buildKan();
+    const cnt = {}; ORDERS.filter(o => o.statusId == 5 && kanOk(o)).forEach(o => cnt[o._grp] = (cnt[o._grp] || 0) + 1);
+    const nErr = ORDERS.filter(o => kanOk(o) && o._err && o._err.e.length).length, nNote = ORDERS.filter(o => kanOk(o) && o._notes && o._notes.length).length;
     $('#ko-chips').innerHTML = '<span>Gruppe:</span>' + ['Alle', ...ORDER.filter(g => cnt[g])].map(g =>
       `<button data-g="${esc(g)}" class="${g === CHIP ? 'on' : ''}">${esc(g)}${g === 'Alle' ? '' : ' (' + cnt[g] + ')'}</button>`).join('') +
       (nErr ? `<button data-g="ERROR" class="errchip${CHIP === 'ERROR' ? ' on' : ''}">⚠ ERROR Adresse (${nErr})</button>` : '') +
@@ -281,6 +297,7 @@
     const parts = q ? q.split(',').map(s => s.trim()).filter(Boolean) : [];
     const html = BLOCKS.map(b => {
       let os = ORDERS.filter(o => o.statusId == b.id);
+      os = os.filter(kanOk);
       if (CHIP === 'ERROR') os = os.filter(o => o._err && o._err.e.length); else if (CHIP === 'NOTE') os = os.filter(o => o._notes && o._notes.length); else if (CHIP !== 'Alle') os = os.filter(o => o._grp === CHIP);
       if (parts.length) os = os.filter(o => parts.some(p => o._txt.includes(p)));
       const folded = FOLD[b.id];
