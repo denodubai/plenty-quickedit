@@ -134,7 +134,7 @@
   const info = t => $('#ko-info').textContent = t;
   const stat = t => $('#ko-stat').textContent = t;
 
-  let ORDERS = [], VGROUP = {}, REF = {}, PAY = {}, PAYKEY = {}, SHIP = {}, CTRY = {}, SEL = new Set(), LAST = null, FOLD = {}, CHIP = 'Alle', lastClick = null;
+  let ORDERS = [], VGROUP = {}, VNUM = {}, REF = {}, PAY = {}, PAYKEY = {}, SHIP = {}, CTRY = {}, SEL = new Set(), LAST = null, FOLD = {}, CHIP = 'Alle', lastClick = null;
   try { FOLD = JSON.parse(localStorage.koFold || '{}'); } catch (e) {}
 
   async function pages(base) {
@@ -160,12 +160,12 @@
     const res = await Promise.all(chunks.map(c => api('/rest/items/variations?itemsPerPage=250&with=properties&id=' + c.join(','))));
     let vs = res.flatMap(j => j.entries || []);
     need.forEach(id => { VGROUP[id] = 'Sonstige'; });
-    vs.forEach(v => { const p = (v.properties || []).find(x => x.propertyId == 37); const val = p && p.relationValues && p.relationValues[0] && p.relationValues[0].value; VGROUP[v.id] = GROUPS[val] || 'Sonstige'; });
-    try { localStorage.koVG = JSON.stringify({ t: Date.now(), m: VGROUP }); } catch (e) {}
+    vs.forEach(v => { const p = (v.properties || []).find(x => x.propertyId == 37); const val = p && p.relationValues && p.relationValues[0] && p.relationValues[0].value; VGROUP[v.id] = GROUPS[val] || 'Sonstige'; VNUM[v.id] = v.number; });
+    try { localStorage.koVG2 = JSON.stringify({ t: Date.now(), m: VGROUP, n: VNUM }); } catch (e) {}
   }
   async function load() {
     info('Lade Aufträge …'); SEL.clear();
-    if (!Object.keys(VGROUP).length) { try { const c = JSON.parse(localStorage.koVG || 'null'); if (c && Date.now() - c.t < 432e5) Object.assign(VGROUP, c.m); } catch (e) {} }
+    if (!Object.keys(VGROUP).length) { try { const c = JSON.parse(localStorage.koVG2 || 'null'); if (c && Date.now() - c.t < 432e5) { Object.assign(VGROUP, c.m); Object.assign(VNUM, c.n || {}); } } catch (e) {} }
     const [, os] = await Promise.all([loadMeta(), pages('/rest/orders?statusFrom=4&statusTo=6.1&itemsPerPage=250&with[]=addresses')]);
     ORDERS = os;
     ORDERS = ORDERS.filter(o => BLOCKS.some(b => b.id == o.statusId));
@@ -286,10 +286,12 @@
     return `<a class="ext${b2b ? ' b2b' : ''}" href="https://sellercentral.amazon.de/orders-v3/order/${esc(ext)}" target="_blank" rel="noopener" title="In Seller Central öffnen">${esc(ext)} ↗</a>`;
   }
   function itemLine(i) {
-    const n = dec(i.orderItemName).replace(/^\[[^\]]*\]/, '');
-    const nr = ((i.orderItemName || '').match(/^\[([^\]]*)\]/) || [])[1] || '';
+    const raw = dec(i.orderItemName);
+    const n = raw.replace(/^\s*BUNDLE\s*/i, '').replace(/\[[^\]]*\]\s*/g, '').trim();
+    const bundle = /^\s*BUNDLE/i.test(raw) || i.typeId == 2;
+    const nr = VNUM[i.itemVariationId] || (raw.match(/\[([^\]]*)\]/) || [])[1] || '';
     if (!(i.itemVariationId > 0)) return `<div class="it neg">${i.quantity}× ${esc(n.slice(0, 70))} · ${eur(i.amounts && i.amounts[0] && i.amounts[0].priceGross * i.quantity)}</div>`;
-    return `<div class="it"><b>${i.quantity}×</b> ${esc(nr)} · ${esc(n.slice(0, 60))}${i.attributeValues ? ' · <i>' + esc(i.attributeValues) + '</i>' : ''}</div>`;
+    return `<div class="it"><b>${i.quantity}×</b> ${bundle ? '<b>Set</b> ' : ''}<b>${esc(nr)}</b> · ${esc(n.slice(0, 60))}${i.attributeValues ? ' · <i>' + esc(i.attributeValues) + '</i>' : ''}</div>`;
   }
 
   function render() {
