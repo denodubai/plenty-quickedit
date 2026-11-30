@@ -75,6 +75,8 @@
 #kn #kn-busy .t1{font-size:18px;font-weight:700;margin-top:12px}#kn #kn-busy .t2{color:#2e7d9a;font-weight:700;margin-top:6px}
 #kn #kn-busy .sp{width:36px;height:36px;margin:0 auto;border:4px solid #e6ecef;border-top-color:#2e7d9a;border-radius:50%;animation:knspin .8s linear infinite}
 @keyframes knspin{to{transform:rotate(360deg)}}
+#kn .card.locked{opacity:.45;pointer-events:none;position:relative}
+#kn .lockhint{background:#fff6c7;border:1px solid #e0b000;color:#5a4300;border-radius:6px;padding:7px 10px;font-weight:600;margin-bottom:8px}
 #kn .done{background:#e8f5ee;border:2px solid #2e9a6b}
 #kn .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 </style>
@@ -111,7 +113,7 @@
   </div>
 
   <div class="card full" id="c-pos">
-   <h2><span class="n">3</span>Artikel</h2>
+   <h2><span class="n">3</span>Artikel</h2><div class="lockhint" id="p-lock">Erst oben einen Kunden auswählen oder neu anlegen.</div>
    <div style="position:relative;max-width:620px"><input id="p-q" placeholder="Artikel suchen: Artikelnummer, Name, EAN …"><div class="hits" id="p-hits" style="display:none;position:absolute;left:0;right:0;background:#fff;z-index:5"></div></div>
    <table style="margin-top:10px"><thead><tr><th>Nr.</th><th>Artikel</th><th class="r" style="width:80px">Menge</th><th class="r" style="width:110px">Einzelpreis brutto</th><th class="r" style="width:80px">Rabatt %</th><th class="r" style="width:110px">Summe</th><th style="width:30px"></th></tr></thead><tbody id="p-body"></tbody>
    <tfoot><tr><td colspan="5" class="r">Versandkosten brutto</td><td class="r"><input id="p-ship" value="0" style="width:90px;text-align:right"></td><td></td></tr>
@@ -192,6 +194,7 @@
     $('#k-find').style.display = MODE === 'find' ? '' : 'none'; $('#k-new').style.display = MODE === 'new' ? '' : 'none';
     if (MODE === 'new') { CUST = null; $('#k-sel').innerHTML = ''; $('#a-hint').style.display = 'none'; $('#a-form').style.display = ''; addrForm($('#a-bill'), { name1: $('#n-firma').value, name2: $('#n-vn').value, name3: $('#n-nn').value, countryId: 1 }); }
     else { $('#a-form').style.display = CUST ? '' : 'none'; $('#a-hint').style.display = CUST ? 'none' : ''; }
+    gate();
   });
   // Firma/Name aus „Neuer Kunde“ in Rechnungsadresse übernehmen, solange dort noch nichts anderes steht
   [['n-firma', 'name1'], ['n-vn', 'name2'], ['n-nn', 'name3'], ['n-mail', 'email']].forEach(([id, k]) => { $('#' + id).addEventListener('input', () => { const i = $('#a-bill').querySelector(`[data-k="${k}"]`); if (i && (!i.value || i.dataset.auto)) { i.value = $('#' + id).value; i.dataset.auto = '1'; } }); });
@@ -222,7 +225,8 @@
     const mail = c.email || ((b.options || []).find(o => o.typeId == 5) || {}).value || '';
     CUST = { contactId: c.id, name: comp || (c.firstName + ' ' + c.lastName).trim(), email: mail, billId: b.id || null, shipId: s.id || null, bill: b, ship: s };
     $('#k-sel').innerHTML = `<div class="sel"><b>✔ ${esc(CUST.name || 'Kunde ' + c.id)}</b> <span class="muted">· Kunde ${c.id}${mail ? ' · ' + esc(mail) : ''}</span> <a href="#" id="k-clear" style="float:right">ändern</a></div>`;
-    $('#k-clear').onclick = e => { e.preventDefault(); CUST = null; $('#k-sel').innerHTML = ''; $('#a-form').style.display = 'none'; $('#a-hint').style.display = ''; $('#k-q').focus(); };
+    $('#k-clear').onclick = e => { e.preventDefault(); CUST = null; $('#k-sel').innerHTML = ''; $('#a-form').style.display = 'none'; $('#a-hint').style.display = ''; $('#k-q').focus(); gate(); };
+    gate();
     $('#a-hint').style.display = 'none'; $('#a-form').style.display = '';
     addrForm($('#a-bill'), b);
     const same = !s.id || s.id === b.id;
@@ -230,6 +234,22 @@
     if (!same) addrForm($('#a-ship'), s); else $('#a-ship').innerHTML = '';
     $('#a-shipmailwrap').style.display = same ? '' : 'none'; $('#a-shipmail').value = '';
   }
+
+  /* ---------- Sperre: erst Kunde, dann Artikel ---------- */
+  function custReady() {
+    if (MODE === 'find') return !!CUST;
+    return !!$('#n-mail').value.trim() && !!($('#n-firma').value.trim() || $('#n-nn').value.trim());
+  }
+  function gate() {
+    const ok = custReady();
+    $('#c-pos').classList.toggle('locked', !ok); $('#c-fin').classList.toggle('locked', !ok);
+    $('#p-lock').style.display = ok ? 'none' : '';
+    $('#p-lock').textContent = MODE === 'new' ? 'Erst E-Mail und Firma oder Nachname des neuen Kunden eintragen.' : 'Erst oben einen Kunden auswählen oder neu anlegen.';
+    $('#p-q').disabled = !ok; $('#f-go').disabled = !ok;
+  }
+  ['n-mail', 'n-firma', 'n-nn'].forEach(id => $('#' + id).addEventListener('input', gate));
+  // Hinweis sichtbar lassen, obwohl die Karte gesperrt ist
+  $('#p-lock').style.gridColumn = '1/-1'; $('#c-pos').parentNode.insertBefore($('#p-lock'), $('#c-pos'));
 
   /* ---------- Positionen ---------- */
   let POS = [];
@@ -261,7 +281,7 @@
     if (!name) { try { const it = await api('/rest/items/' + v.itemId); name = ((it.texts || []).find(t => t.lang === 'de') || {}).name1 || ''; } catch (e) {} }
     const ex = POS.find(p => p.vid === v.id);
     if (ex) ex.qty++; else POS.push({ vid: v.id, itemId: v.itemId, number: v.number, name: name || v.number, qty: 1, price: priceOf(v), disc: 0 });
-    renderPos();
+    renderPos(); gate();
   }
   function renderPos() {
     $('#p-body').innerHTML = POS.map((p, i) => `<tr data-i="${i}"><td><b>${esc(p.number)}</b></td><td><input data-f="name" value="${esc(p.name)}"></td><td class="r"><input data-f="qty" value="${p.qty}" style="text-align:right"></td><td class="r"><input data-f="price" value="${p.price.toFixed(2).replace('.', ',')}" style="text-align:right"></td><td class="r"><input data-f="disc" value="${String(p.disc).replace('.', ',')}" style="text-align:right"></td><td class="r" data-sum>${eur(line(p))}</td><td><button class="sec" data-del title="Entfernen" style="padding:3px 8px">✕</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Noch keine Artikel – oben suchen und anklicken.</td></tr>';
@@ -279,7 +299,7 @@
   const line = p => p.qty * p.price * (1 - (p.disc || 0) / 100);
   function total() { $('#p-total').textContent = eur(POS.reduce((s, p) => s + line(p), 0) + num($('#p-ship').value)); }
   $('#p-ship').oninput = total;
-  renderPos();
+  renderPos(); gate();
 
   /* ---------- Busy ---------- */
   function busy(t1, t2) {
@@ -437,7 +457,7 @@
     if (MODE === 'new') addrForm($('#a-bill'), { countryId: 1 });
     $('#a-same').checked = true; $('#a-shipwrap').style.display = 'none'; $('#a-ship').innerHTML = ''; $('#a-shipmail').value = ''; $('#a-shipmailwrap').style.display = '';
     $('#c-done').style.display = 'none'; $('#f-msg').innerHTML = ''; total();
-    root.querySelector('.wrap').scrollTop = 0;
+    root.querySelector('.wrap').scrollTop = 0; gate();
   }
   $('#f-reset').onclick = () => { if (confirm('Alle Eingaben leeren?')) reset(); };
 })();
