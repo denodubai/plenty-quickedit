@@ -95,7 +95,7 @@
     <div class="row"><div><label>Firma</label><input id="n-firma" data-max="50"></div><div><label>USt-ID</label><input id="n-vat" placeholder="z. B. DE123456789"></div></div>
     <div class="row"><div class="xs"><label>Anrede</label><select id="n-gender"><option value="">–</option><option value="male">Herr</option><option value="female">Frau</option><option value="diverse">Divers</option></select></div><div><label>Vorname</label><input id="n-vn"></div><div><label>Nachname</label><input id="n-nn"></div></div>
     <div class="row"><div><label>E-Mail *</label><input id="n-mail" type="email"></div><div><label>Telefon</label><input id="n-tel"></div></div>
-    <div class="row"><div><label>Kundenklasse</label><select id="n-class"></select></div><div><label>Zahlungsziel + Valuta (Tage)</label><input id="n-ziel" value="14"></div></div>
+    <div class="row"><div><label>Kundenklasse</label><select id="n-class"></select></div><div class="s"><label>Zahlungsziel (Tage)</label><input id="n-ziel" value="14"></div><div class="s"><label>Valuta (Tage)</label><input id="n-valuta" value="14"></div></div>
    </div>
    <div id="k-sel"></div>
   </div>
@@ -223,8 +223,13 @@
     const b = arr(bills)[0] || {}, s = arr(ships)[0] || b;
     const comp = (c.accounts || []).map(a => a.companyName).filter(Boolean).join(', ');
     const mail = c.email || ((b.options || []).find(o => o.typeId == 5) || {}).value || '';
-    CUST = { contactId: c.id, name: comp || (c.firstName + ' ' + c.lastName).trim(), email: mail, billId: b.id || null, shipId: s.id || null, bill: b, ship: s };
-    $('#k-sel').innerHTML = `<div class="sel"><b>✔ ${esc(CUST.name || 'Kunde ' + c.id)}</b> <span class="muted">· Kunde ${c.id}${mail ? ' · ' + esc(mail) : ''}</span> <a href="#" id="k-clear" style="float:right">ändern</a></div>`;
+    const acc = (c.accounts || [])[0] || null;
+    const ziel = acc ? acc.timeForPaymentAllowedDays : c.timeForPaymentAllowedDays;
+    const valuta = acc ? acc.valuta : c.valuta;
+    CUST = { contactId: c.id, accountId: acc ? acc.id : null, name: comp || (c.firstName + ' ' + c.lastName).trim(), email: mail, billId: b.id || null, shipId: s.id || null, bill: b, ship: s, ziel: Number(ziel) || 0, valuta: Number(valuta) || 0 };
+    $('#k-sel').innerHTML = `<div class="sel"><b>✔ ${esc(CUST.name || 'Kunde ' + c.id)}</b> <span class="muted">· Kunde ${c.id}${mail ? ' · ' + esc(mail) : ''}</span> <a href="#" id="k-clear" style="float:right">ändern</a>
+      <div class="row" style="margin-top:6px"><div class="s"><label>Zahlungsziel (Tage)</label><input id="e-ziel" value="${CUST.ziel || ''}" placeholder="z. B. 14"${CUST.ziel ? '' : ' class="bad"'}></div><div class="s"><label>Valuta (Tage)</label><input id="e-valuta" value="${CUST.valuta || ''}" placeholder="z. B. 14"${CUST.valuta ? '' : ' class="bad"'}></div><div style="align-self:end" class="muted">${acc ? 'gespeichert bei Firma „' + esc(acc.companyName) + '“' : 'gespeichert beim Kontakt'}${CUST.ziel ? '' : ' · <b style="color:#c00000">noch nicht hinterlegt</b>'}</div></div></div>`;
+    root.querySelectorAll('#e-ziel,#e-valuta').forEach(i => i.oninput = () => i.classList.toggle('bad', !(num(i.value) > 0)));
     $('#k-clear').onclick = e => { e.preventDefault(); CUST = null; $('#k-sel').innerHTML = ''; $('#a-form').style.display = 'none'; $('#a-hint').style.display = ''; $('#k-q').focus(); gate(); };
     gate();
     $('#a-hint').style.display = 'none'; $('#a-form').style.display = '';
@@ -321,14 +326,14 @@
     busy('Lege Kunden an …', firma || ($('#n-vn').value + ' ' + $('#n-nn').value));
     let accountId = null;
     if (firma) {
-      const acc = await api('/rest/accounts', { method: 'POST', body: JSON.stringify({ companyName: firma, taxIdNumber: $('#n-vat').value.trim(), timeForPaymentAllowedDays: Math.round(num($('#n-ziel').value)), valuta: Math.round(num($('#n-ziel').value)) }) });
+      const acc = await api('/rest/accounts', { method: 'POST', body: JSON.stringify({ companyName: firma, taxIdNumber: $('#n-vat').value.trim(), timeForPaymentAllowedDays: Math.round(num($('#n-ziel').value)), valuta: Math.round(num($('#n-valuta').value)) }) });
       accountId = acc.id;
     }
     const options = [];
     if (mail) options.push({ typeId: 2, subTypeId: 4, value: mail, priority: 0 });
     if ($('#n-tel').value.trim()) options.push({ typeId: 1, subTypeId: 4, value: $('#n-tel').value.trim(), priority: 0 });
     const ziel = Math.round(num($('#n-ziel').value));
-    const c = await api('/rest/accounts/contacts', { method: 'POST', body: JSON.stringify({ typeId: 1, classId: Number($('#n-class').value) || 1, firstName: $('#n-vn').value.trim(), lastName: $('#n-nn').value.trim() || firma, gender: $('#n-gender').value || null, lang: 'de', plentyId: PLENTY_ID, referrerId: 0, timeForPaymentAllowedDays: ziel, options, accounts: accountId ? [{ id: accountId }] : [] }) });
+    const c = await api('/rest/accounts/contacts', { method: 'POST', body: JSON.stringify({ typeId: 1, classId: Number($('#n-class').value) || 1, firstName: $('#n-vn').value.trim(), lastName: $('#n-nn').value.trim() || firma, gender: $('#n-gender').value || null, lang: 'de', plentyId: PLENTY_ID, referrerId: 0, timeForPaymentAllowedDays: ziel, valuta: Math.round(num($('#n-valuta').value)), options, accounts: accountId ? [{ id: accountId }] : [] }) });
     const contactId = c.id;
     let linkWarn = '';
     if (accountId) {
@@ -369,6 +374,13 @@
       let cust = CUST;
       if (MODE === 'new') cust = await createCustomer(bill, ship);
       else {
+        const nz = Math.round(num($('#e-ziel').value)), nv = Math.round(num($('#e-valuta').value));
+        if (nz !== cust.ziel || nv !== cust.valuta) {
+          busy('Speichere Zahlungsziel …');
+          if (cust.accountId) await api('/rest/accounts/' + cust.accountId, { method: 'PUT', body: JSON.stringify({ timeForPaymentAllowedDays: nz, valuta: nv }) });
+          await api('/rest/accounts/contacts/' + cust.contactId, { method: 'PUT', body: JSON.stringify({ timeForPaymentAllowedDays: nz, valuta: nv }) }).catch(() => {});
+          cust.ziel = nz; cust.valuta = nv;
+        }
         // geänderte Adressen des bestehenden Kunden speichern
         busy('Speichere Adressen …');
         const oMail = o => ((o && o.options || []).find(x => x.typeId == 5) || {}).value || '';
@@ -423,6 +435,7 @@
     const box = $('#c-done'); box.style.display = '';
     box.innerHTML = `<h2>✔ ${isOffer ? 'Angebot' : 'Auftrag'} <a href="/plenty/terra/order/order-ui/${order.id}" target="_blank" rel="noopener">${order.id}</a> erstellt</h2>
       ${$('#f-ref').value.trim() ? `<div>Externe Bestell-ID: <b>${esc($('#f-ref').value.trim())}</b></div>` : ''}
+      <div>Zahlungsziel: <b>${cust.ziel != null ? cust.ziel : Math.round(num($('#n-ziel').value))} Tage</b> · Valuta <b>${cust.valuta != null ? cust.valuta : Math.round(num($('#n-valuta').value))} Tage</b></div>
       <div>Kunde: <b>${esc(cust.name)}</b> (Kunde ${cust.contactId})${cust.email ? ' · ' + esc(cust.email) : ''}</div>
       ${cust.linkWarn ? `<div class="err" style="margin-top:6px">${esc(cust.linkWarn)}</div>` : ''}
       <div class="actions">
@@ -454,7 +467,7 @@
   }
   function reset() {
     CUST = null; POS = []; renderPos();
-    ['#k-q', '#n-firma', '#n-vat', '#n-vn', '#n-nn', '#n-mail', '#n-tel', '#f-ref', '#f-note'].forEach(s => $(s).value = '');
+    ['#k-q', '#n-firma', '#n-vat', '#n-vn', '#n-nn', '#n-mail', '#n-tel', '#f-ref', '#f-note'].forEach(s => $(s).value = ''); $('#n-ziel').value = '14'; $('#n-valuta').value = '14';
     $('#p-ship').value = '0'; $('#k-sel').innerHTML = ''; $('#k-hits').style.display = 'none';
     $('#a-form').style.display = MODE === 'new' ? '' : 'none'; $('#a-hint').style.display = MODE === 'new' ? 'none' : '';
     if (MODE === 'new') addrForm($('#a-bill'), { countryId: 1 });
