@@ -390,7 +390,7 @@
         relations: [{ referenceType: 'contact', referenceId: cust.contactId, relation: 'receiver' }],
         orderItems: items,
       }) });
-      if ($('#f-note').value.trim()) { try { await api('/rest/comments', { method: 'POST', body: JSON.stringify({ referenceType: 'order', referenceValue: order.id, text: $('#f-note').value.trim(), isVisibleForContact: false }) }); } catch (e) {} }
+      if ($('#f-note').value.trim()) { try { const me = await api('/rest/users/me'); await api('/rest/comments', { method: 'POST', body: JSON.stringify({ referenceType: 'order', referenceValue: order.id, text: $('#f-note').value.trim(), isVisibleForContact: false, userId: me.id }) }); } catch (e) {} }
       busy(false);
       done(order, cust, isOffer);
     } catch (e) { busy(false); msg('✖ ' + e.message, 'err'); }
@@ -437,13 +437,16 @@
     box.querySelector('#d-pdf').onclick = async () => { try { busy(dname + ' wird erstellt …'); const d = await ensureDoc(order.id, dtype); busy(false); await showPdf(d, dname + ' ' + order.id); } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); } };
     if (box.querySelector('#d-inv')) box.querySelector('#d-inv').onclick = async () => { try { busy('Rechnung wird erstellt …'); const d = await ensureDoc(order.id, 'invoice'); busy(false); await showPdf(d, 'Rechnung ' + order.id); } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); } };
     box.querySelector('#d-mail').onclick = async () => {
-      if (!confirm(`${dname} für ${order.id} jetzt per E-Mail senden${cust.email ? ' an ' + cust.email : ''}?`)) return;
+      let to = cust.email || '';
       try {
         busy(dname + ' wird erstellt …'); await ensureDoc(order.id, dtype);
-        busy('E-Mail wird gesendet …', cust.email || '');
+        try { const pv = await api(`/rest/mail_templates/email_service/loadPreview/${TPL[dtype]}?accountType=webstore&loadAttachments=true&contacts=&orders=${order.id}&emails=&lang=de&receiver=0`); to = (pv.to || []).map(x => x.email || x.address).filter(Boolean).join(', ') || to; } catch (e) {}
+        busy(false);
+        if (!confirm(`${dname} ${order.id} jetzt per E-Mail senden an:\n${to || '(keine E-Mail hinterlegt)'} ?`)) return;
+        busy('E-Mail wird gesendet …', to);
         const r = await api('/rest/mail_templates/email_service/sendEmail/' + TPL[dtype], { method: 'POST', body: JSON.stringify({ contacts: [], orders: [order.id], emails: [], lang: 'de', receiver: 0, plentyId: PLENTY_ID }) });
         busy(false);
-        if (r && (r.success === 1 || r.success === true)) dm('✔ E-Mail gesendet' + (cust.email ? ' an ' + esc(cust.email) : ''), 'good');
+        if (r && (r.success === 1 || r.success === true)) dm('✔ E-Mail mit PDF gesendet an ' + esc(to), 'good');
         else dm('✖ ' + esc((r && r.message) || 'E-Mail konnte nicht gesendet werden'), 'err');
       } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); }
     };
