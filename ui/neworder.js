@@ -76,6 +76,10 @@
 #kn #kn-busy .sp{width:36px;height:36px;margin:0 auto;border:4px solid #e6ecef;border-top-color:#2e7d9a;border-radius:50%;animation:knspin .8s linear infinite}
 @keyframes knspin{to{transform:rotate(360deg)}}
 #kn .card.locked{opacity:.45;pointer-events:none;position:relative}
+#kn select.st5{color:#0b5d1e;font-weight:800;border:2px solid #0b5d1e;background:#e6f4ea}
+#kn option{color:#1d2a33;font-weight:400}
+#kn option.st5{color:#0b5d1e;font-weight:800}
+#kn .st5t{color:#0b5d1e;font-weight:800}
 #kn .card.frozen{opacity:.6;pointer-events:none}
 #kn .sendrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding:10px 12px;background:#fff7e6;border:1px solid #f0c36d;border-radius:6px}
 #kn .sendrow input{flex:1;min-width:280px;font-size:14px;padding:7px 9px}
@@ -150,7 +154,7 @@
   try {
     const [c, p, s, cl, st] = await Promise.all([api('/rest/orders/shipping/countries'), api('/rest/payments/methods'), api('/rest/orders/shipping/presets'), api('/rest/accounts/contacts/classes'), api('/rest/orders/statuses?itemsPerPage=250')]);
     arr(c).forEach(x => CTRY[x.id] = x.isoCode2);
-    PAYS = arr(p).filter(x => x.pluginKey === 'plenty' && ['INVOICE', 'PREPAYMENT', 'CASH', 'PAYPAL', 'COD', 'DEBIT'].includes(x.paymentKey));
+    PAYS = arr(p).filter(x => x.pluginKey === 'plenty' && ['INVOICE', 'PREPAYMENT'].includes(x.paymentKey)).sort((a, b) => (a.paymentKey === 'INVOICE' ? 0 : 1) - (b.paymentKey === 'INVOICE' ? 0 : 1));
     SHIPS = arr(s).filter(x => x && x.id);
     CLASSES = cl || {};
     STATUSES = arr(st).map(x => ({ id: x.statusId, name: (x.names && (x.names.de || x.names.en)) || x.statusId }));
@@ -161,16 +165,20 @@
   $('#n-class').innerHTML = Object.entries(CLASSES).map(([id, n]) => `<option value="${id}"${id == 2 ? ' selected' : ''}>${esc(n)}</option>`).join('');
   const ctryOpts = sel => Object.entries(CTRY).map(([id, iso]) => [id, CNAME(iso) + ' (' + iso + ')']).sort((a, b) => a[1].localeCompare(b[1], 'de')).map(([id, n]) => `<option value="${id}"${id == sel ? ' selected' : ''}>${esc(n)}</option>`).join('');
   let ORDER = null, EDIT = false;
+  const markSt = sel => sel && sel.classList.toggle('st5', sel.value === '5');
   const isPre = () => ((PAYS.find(p => String(p.id) === String($('#f-pay').value)) || {}).paymentKey) === 'PREPAYMENT';
   function fillStatus() {
     const t = $('#f-type').value;
     const ids = t === '7' ? ['2'] : isPre() ? ['3'] : ['4', '5'];
     const def = ids.includes('5') ? '5' : ids[0];
-    $('#f-status').innerHTML = ids.map(i => { const s = STATUSES.find(x => String(x.id) === i); const nm = String(s ? s.name : '').replace(/^\s*[\d.]+\s*\|\s*/, ''); return `<option value="${i}"${i === def ? ' selected' : ''}>${i} | ${esc(nm)}</option>`; }).join('');
+    $('#f-status').innerHTML = ids.map(i => { const s = STATUSES.find(x => String(x.id) === i); const nm = String(s ? s.name : '').replace(/^\s*[\d.]+\s*\|\s*/, ''); return `<option value="${i}"${i === '5' ? ' class="st5"' : ''}${i === def ? ' selected' : ''}>${i} | ${esc(nm)}</option>`; }).join('');
+    markSt($('#f-status'));
     if (!EDIT) $('#f-go').textContent = t === '7' ? 'Angebot erstellen' : 'Auftrag erstellen';
     $('#f-ref-l').innerHTML = '<b style="color:#c00000">Externe Bestell-ID</b>';
   }
-  $('#f-type').onchange = fillStatus; fillStatus();
+  $('#f-type').onchange = fillStatus;
+  $('#f-status').onchange = () => markSt($('#f-status'));
+  fillStatus();
   // Vorkasse: nur Status 3, keine Zahlungsziele
   function payTerms() {
     const pre = isPre();
@@ -561,18 +569,21 @@
     if (!isOffer) {
       const stName = id => { const x = STATUSES.find(y => String(y.id) === String(id)); return id + ' | ' + String(x ? x.name : '').replace(/^\s*[\d.]+\s*\|\s*/, ''); };
       const cur = String(ORDER.status || $('#f-status').value);
-      box.querySelector('#d-stname').textContent = 'aktuell ' + stName(cur);
+      const showCur = st => { const e = box.querySelector('#d-stname'); e.textContent = 'aktuell ' + stName(st); e.classList.toggle('st5t', String(st) === '5'); };
+      showCur(cur);
       if (!ORDER.pre) {
-      box.querySelector('#d-st').innerHTML = ['4', '5'].map(i => `<option value="${i}"${i === cur ? ' selected' : ''}>${esc(stName(i))}</option>`).join('');
+      const dst = box.querySelector('#d-st');
+      dst.innerHTML = ['4', '5'].map(i => `<option value="${i}"${i === '5' ? ' class="st5"' : ''}${i === cur ? ' selected' : ''}>${esc(stName(i))}</option>`).join('');
       const setSt = async st => {
         try {
           busy('Setze Status …', stName(st));
           await api('/rest/orders/' + order.id, { method: 'PUT', body: JSON.stringify({ statusId: Number(st) }) });
-          busy(false); ORDER.status = st; $('#f-status').value = st;
-          box.querySelector('#d-stname').textContent = 'aktuell ' + stName(st); box.querySelector('#d-st').value = st;
+          busy(false); ORDER.status = st; $('#f-status').value = st; markSt($('#f-status'));
+          showCur(st); box.querySelector('#d-st').value = st; markSt(box.querySelector('#d-st'));
           dm('✔ Auftrag ' + order.id + ' steht jetzt auf ' + esc(stName(st)), 'good');
         } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); }
       };
+      markSt(dst); dst.onchange = () => markSt(dst);
       box.querySelector('#d-stset').onclick = () => setSt(box.querySelector('#d-st').value);
       box.querySelector('#d-ship').onclick = () => { if (confirm('Auftrag ' + order.id + ' auf „5 | Freigabe Versand“ setzen? Er wird dann versendet.')) setSt('5'); };
       }
