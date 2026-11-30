@@ -93,7 +93,7 @@
     <div class="row"><div><label>Firma</label><input id="n-firma" data-max="50"></div><div><label>USt-ID</label><input id="n-vat" placeholder="z. B. DE123456789"></div></div>
     <div class="row"><div class="xs"><label>Anrede</label><select id="n-gender"><option value="">–</option><option value="male">Herr</option><option value="female">Frau</option><option value="diverse">Divers</option></select></div><div><label>Vorname</label><input id="n-vn"></div><div><label>Nachname</label><input id="n-nn"></div></div>
     <div class="row"><div><label>E-Mail *</label><input id="n-mail" type="email"></div><div><label>Telefon</label><input id="n-tel"></div></div>
-    <div class="row"><div><label>Kundenklasse</label><select id="n-class"></select></div><div><label>Zahlungsziel (Tage)</label><input id="n-ziel" value="14"></div></div>
+    <div class="row"><div><label>Kundenklasse</label><select id="n-class"></select></div><div><label>Zahlungsziel + Valuta (Tage)</label><input id="n-ziel" value="14"></div></div>
    </div>
    <div id="k-sel"></div>
   </div>
@@ -103,9 +103,10 @@
    <div class="muted" id="a-hint">Erst Kunde wählen oder neu anlegen.</div>
    <div id="a-form" style="display:none">
     <b>Rechnungsadresse</b>
-    <div id="a-bill"></div>
+    <div id="a-bill" data-mlabel="E-Mail für Rechnungen"></div>
     <label style="display:flex;gap:6px;align-items:center;margin-top:10px;font-size:13px;color:#1d2a33"><input type="checkbox" id="a-same" checked style="width:auto"> Lieferadresse = Rechnungsadresse</label>
-    <div id="a-shipwrap" style="display:none;margin-top:6px"><b>Lieferadresse</b><div id="a-ship"></div></div>
+    <div id="a-shipmailwrap"><label>E-Mail für Lieferschein / Versand</label><input id="a-shipmail" type="email" placeholder="leer = wie Rechnungs-E-Mail"></div>
+    <div id="a-shipwrap" style="display:none;margin-top:6px"><b>Lieferadresse</b><div id="a-ship" data-mlabel="E-Mail für Lieferschein / Versand"></div></div>
    </div>
   </div>
 
@@ -167,7 +168,7 @@
   function addrForm(el, a = {}) {
     const f = k => AF.find(x => x[0] === k);
     const inp = k => { const [key, l, max] = f(k); return `<div${key === 'address2' || key === 'postalCode' ? ' class="s"' : ''}><label>${l}</label><input data-k="${key}" data-max="${max}" value="${esc(a[key] || '')}"></div>`; };
-    el.innerHTML = `<div class="row">${inp('name1')}</div><div class="row">${inp('name2')}${inp('name3')}</div><div class="row">${inp('address1')}${inp('address2')}</div><div class="row">${inp('address3')}${inp('name4')}</div><div class="row">${inp('postalCode')}${inp('town')}<div><label>Land</label><select data-k="countryId">${ctryOpts(a.countryId || 1)}</select></div></div>`;
+    el.innerHTML = `<div class="row">${inp('name1')}</div><div class="row">${inp('name2')}${inp('name3')}</div><div class="row">${inp('address1')}${inp('address2')}</div><div class="row">${inp('address3')}${inp('name4')}</div><div class="row">${inp('postalCode')}${inp('town')}<div><label>Land</label><select data-k="countryId">${ctryOpts(a.countryId || 1)}</select></div></div><div class="row"><div><label>${esc(el.dataset.mlabel || 'E-Mail')}</label><input data-k="email" type="email" value="${esc(a.email || ((a.options || []).find(o => o.typeId == 5) || {}).value || '')}"></div></div>`;
     el.querySelectorAll('input[data-max]').forEach(i => i.oninput = () => i.classList.toggle('bad', i.value.length > +i.dataset.max));
   }
   const readAddr = el => { const o = {}; el.querySelectorAll('[data-k]').forEach(i => o[i.dataset.k] = i.dataset.k === 'countryId' ? Number(i.value) : i.value.trim()); return o; };
@@ -182,7 +183,7 @@
     AF.forEach(([k, l, m]) => { if ((a[k] || '').length > m) e.push(label + ': ' + l + ' zu lang'); });
     return e;
   }
-  $('#a-same').onchange = () => { $('#a-shipwrap').style.display = $('#a-same').checked ? 'none' : ''; if (!$('#a-same').checked && !$('#a-ship').innerHTML) addrForm($('#a-ship'), readAddr($('#a-bill'))); };
+  $('#a-same').onchange = () => { $('#a-shipwrap').style.display = $('#a-same').checked ? 'none' : ''; $('#a-shipmailwrap').style.display = $('#a-same').checked ? '' : 'none'; if (!$('#a-same').checked && !$('#a-ship').innerHTML) addrForm($('#a-ship'), readAddr($('#a-bill'))); };
 
   /* ---------- Kunde ---------- */
   let MODE = 'find', CUST = null; // CUST = {contactId, name, email, billId, shipId}
@@ -193,7 +194,7 @@
     else { $('#a-form').style.display = CUST ? '' : 'none'; $('#a-hint').style.display = CUST ? 'none' : ''; }
   });
   // Firma/Name aus „Neuer Kunde“ in Rechnungsadresse übernehmen, solange dort noch nichts anderes steht
-  [['n-firma', 'name1'], ['n-vn', 'name2'], ['n-nn', 'name3']].forEach(([id, k]) => { $('#' + id).addEventListener('input', () => { const i = $('#a-bill').querySelector(`[data-k="${k}"]`); if (i && (!i.value || i.dataset.auto)) { i.value = $('#' + id).value; i.dataset.auto = '1'; } }); });
+  [['n-firma', 'name1'], ['n-vn', 'name2'], ['n-nn', 'name3'], ['n-mail', 'email']].forEach(([id, k]) => { $('#' + id).addEventListener('input', () => { const i = $('#a-bill').querySelector(`[data-k="${k}"]`); if (i && (!i.value || i.dataset.auto)) { i.value = $('#' + id).value; i.dataset.auto = '1'; } }); });
 
   let kt;
   $('#k-q').oninput = () => { clearTimeout(kt); kt = setTimeout(findCustomer, 350); };
@@ -227,6 +228,7 @@
     const same = !s.id || s.id === b.id;
     $('#a-same').checked = same; $('#a-shipwrap').style.display = same ? 'none' : '';
     if (!same) addrForm($('#a-ship'), s); else $('#a-ship').innerHTML = '';
+    $('#a-shipmailwrap').style.display = same ? '' : 'none'; $('#a-shipmail').value = '';
   }
 
   /* ---------- Positionen ---------- */
@@ -290,7 +292,7 @@
   /* ---------- Erstellen ---------- */
   const msg = (t, cls) => { $('#f-msg').innerHTML = `<span class="${cls || ''}">${t}</span>`; };
   async function createAddress(contactId, a, typeId, email) {
-    const body = Object.assign({}, a, { typeId, options: email ? [{ typeId: 5, value: email }] : [] });
+    const em = a.email || email; const body = Object.assign({}, a, { typeId, options: em ? [{ typeId: 5, value: em }] : [] }); delete body.email;
     const r = await api(`/rest/accounts/contacts/${contactId}/addresses?typeId=${typeId}`, { method: 'POST', body: JSON.stringify(body) });
     return r.id || (r.data && r.data.id);
   }
@@ -299,7 +301,7 @@
     busy('Lege Kunden an …', firma || ($('#n-vn').value + ' ' + $('#n-nn').value));
     let accountId = null;
     if (firma) {
-      const acc = await api('/rest/accounts', { method: 'POST', body: JSON.stringify({ companyName: firma, taxIdNumber: $('#n-vat').value.trim(), timeForPaymentAllowedDays: Math.round(num($('#n-ziel').value)) }) });
+      const acc = await api('/rest/accounts', { method: 'POST', body: JSON.stringify({ companyName: firma, taxIdNumber: $('#n-vat').value.trim(), timeForPaymentAllowedDays: Math.round(num($('#n-ziel').value)), valuta: Math.round(num($('#n-ziel').value)) }) });
       accountId = acc.id;
     }
     const options = [];
@@ -324,13 +326,16 @@
   }
   async function saveExistingAddress(id, a) {
     if (!id) return;
-    await api('/rest/accounts/addresses/' + id, { method: 'PUT', body: JSON.stringify(a) });
+    const body = Object.assign({}, a); delete body.email; if (a.email) body.options = [{ typeId: 5, value: a.email }];
+    await api('/rest/accounts/addresses/' + id, { method: 'PUT', body: JSON.stringify(body) });
   }
 
   $('#f-go').onclick = async () => {
     const isOffer = $('#f-type').value === '7';
     const bill = $('#a-form').style.display === 'none' ? null : readAddr($('#a-bill'));
-    const ship = $('#a-same').checked ? null : readAddr($('#a-ship'));
+    let ship = $('#a-same').checked ? null : readAddr($('#a-ship'));
+    const shipMail = $('#a-shipmail').value.trim();
+    if (!ship && bill && shipMail && shipMail !== bill.email) ship = Object.assign({}, bill, { email: shipMail });
     const errs = [];
     if (MODE === 'find' && !CUST) errs.push('Kein Kunde gewählt.');
     if (MODE === 'new') { if (!$('#n-mail').value.trim()) errs.push('E-Mail fehlt.'); if (!$('#n-firma').value.trim() && !$('#n-nn').value.trim()) errs.push('Firma oder Nachname fehlt.'); }
@@ -346,7 +351,8 @@
       else {
         // geänderte Adressen des bestehenden Kunden speichern
         busy('Speichere Adressen …');
-        const changed = (a, o) => o && Object.keys(a).some(k => String(a[k] ?? '') !== String(o[k] ?? ''));
+        const oMail = o => ((o && o.options || []).find(x => x.typeId == 5) || {}).value || '';
+        const changed = (a, o) => o && Object.keys(a).some(k => k === 'email' ? (a.email || '') !== oMail(o) : String(a[k] ?? '') !== String(o[k] ?? ''));
         if (changed(bill, cust.bill)) await saveExistingAddress(cust.billId, bill);
         if (ship) { if (cust.shipId && cust.shipId !== cust.billId) { if (changed(ship, cust.ship)) await saveExistingAddress(cust.shipId, ship); } else { cust.shipId = await createAddress(cust.contactId, ship, 2, cust.email); } }
         else cust.shipId = cust.billId;
@@ -429,7 +435,7 @@
     $('#p-ship').value = '0'; $('#k-sel').innerHTML = ''; $('#k-hits').style.display = 'none';
     $('#a-form').style.display = MODE === 'new' ? '' : 'none'; $('#a-hint').style.display = MODE === 'new' ? 'none' : '';
     if (MODE === 'new') addrForm($('#a-bill'), { countryId: 1 });
-    $('#a-same').checked = true; $('#a-shipwrap').style.display = 'none'; $('#a-ship').innerHTML = '';
+    $('#a-same').checked = true; $('#a-shipwrap').style.display = 'none'; $('#a-ship').innerHTML = ''; $('#a-shipmail').value = ''; $('#a-shipmailwrap').style.display = '';
     $('#c-done').style.display = 'none'; $('#f-msg').innerHTML = ''; total();
     root.querySelector('.wrap').scrollTop = 0;
   }
