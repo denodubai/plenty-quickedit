@@ -114,9 +114,9 @@
  <header>
   <input type="text" id="ko-q" placeholder="Suche: Auftrag, Name, Artikel …">
   <span class="sep">Markierte (<span id="ko-n">0</span>) →</span>
-  <button class="mv4" data-to="4">Versandvorbereitung</button>
-  <button class="mv5" data-to="5">Freigabe Versand</button>
-  <button class="mv51" data-to="5.1">B2B prüfen</button>
+  <button class="mv4" data-to="4" data-l="Versandvorbereitung">Versandvorbereitung</button>
+  <button class="mv5" data-to="5" data-l="Freigabe Versand">Freigabe Versand</button>
+  <button class="mv51" data-to="5.1" data-l="B2B prüfen">B2B prüfen</button>
   <span class="sep">Versand:</span><span id="ko-shipbtns"></span>
   <span style="margin-left:auto;display:flex;gap:6px">
    <button class="sec" id="ko-none">Auswahl leeren</button>
@@ -269,6 +269,7 @@
   }
   function buildChips() {
     buildKan();
+    root.querySelectorAll('header button[data-to]').forEach(b => { const n = ORDERS.filter(o => o.statusId == Number(b.dataset.to)).length; b.textContent = b.dataset.l + ' (' + n + ')'; });
     const cnt = {}; ORDERS.filter(o => o.statusId == 5 && kanOk(o)).forEach(o => cnt[o._grp] = (cnt[o._grp] || 0) + 1);
     const nErr = ORDERS.filter(o => kanOk(o) && o._err && o._err.e.length).length, nNote = ORDERS.filter(o => kanOk(o) && o._notes && o._notes.length).length;
     $('#ko-chips').innerHTML = '<span>Gruppe:</span>' + ['Alle', ...ORDER.filter(g => cnt[g])].map(g =>
