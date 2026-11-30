@@ -72,7 +72,7 @@
 #qe .log{position:absolute;bottom:30px;right:12px;width:430px;max-height:45vh;overflow:auto;background:#fff;border:1px solid #b9c4ca;border-radius:6px;padding:8px;font-size:12px;z-index:5;box-shadow:0 4px 18px rgba(0,0,0,.2)}
 </style>
 <div id="qe">
- <nav class="top"><a id="qe-tp" class="on" href="#">Preise</a><a id="qe-tc" href="#">Eigenschaften</a><a href="index.html?tab=o">Aufträge</a></nav>
+ <nav class="top"><a id="qe-tp" class="on" href="#">Preise</a><a id="qe-tc" href="#">Eigenschaften</a><a href="index.html?tab=o">Aufträge</a><a href="index.html?tab=n">Neuer Auftrag</a></nav>
  <header>
   <input type="text" id="qe-q" placeholder="Suche: Nummer, Name … (Komma = mehrere)">
   <label><input type="checkbox" id="qe-act" checked> nur aktive</label>

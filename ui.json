@@ -19,6 +19,12 @@
             "menu": "item/keycoon",
             "urlKey": "keycoon-auftraege",
             "entryPoint": "index.html?tab=o"
+        },
+        {
+            "label": "Keycoon · Neuer Auftrag",
+            "menu": "item/keycoon",
+            "urlKey": "keycoon-neuer-auftrag",
+            "entryPoint": "index.html?tab=n"
         }
     ]
 }

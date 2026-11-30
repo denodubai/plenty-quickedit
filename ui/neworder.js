@@ -1,0 +1,433 @@
+/* Keycoon – Reiter „Neuer Auftrag“ (v0.7, 30.11.2026)
+   Eine Maske statt vieler Plenty-Schritte:
+   1. Kunde suchen ODER neu anlegen (Firma + Ansprechpartner + Rechnungs-/Lieferadresse)
+   2. Artikel hinzufügen (Suche nach Nummer/Name, Menge, Preis, Rabatt)
+   3. Angebot oder Auftrag erstellen
+   4. Angebot / Auftragsbestätigung als PDF erzeugen, ansehen und per E-Mail senden (Plenty-Vorlagen). */
+(async () => {
+  if (window.__QE) { window.__QE.remove(); }
+  let TOKEN = null; try { TOKEN = localStorage.accessToken; } catch (e) {}
+  if (!TOKEN) { try { TOKEN = window.parent.localStorage.accessToken; } catch (e) {} }
+  if (!TOKEN) { try { TOKEN = window.top.localStorage.accessToken; } catch (e) {} }
+  if (!TOKEN) { alert('Keycoon: Bitte zuerst in Plenty einloggen.'); return; }
+  const H = { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' };
+  const api = async (url, opt = {}) => {
+    const r = await fetch(url, { headers: H, ...opt });
+    const t = await r.text();
+    let j; try { j = t ? JSON.parse(t) : {}; } catch (e) { j = { raw: t }; }
+    if (!r.ok) { const ve = j.validation_errors || (j.error && j.error.validation_errors); throw new Error(r.status + ' ' + (j.error && j.error.message || j.message || '') + (ve ? ' → ' + Object.entries(ve).map(([k, v]) => k + ': ' + [].concat(v).join(', ')).join(' | ') : (j.error && j.error.message ? '' : t.slice(0, 200)))); }
+    return j;
+  };
+  const arr = x => Array.isArray(x) ? x : Array.isArray(x && x.entries) ? x.entries : Object.values(x || {});
+  const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const num = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return isNaN(n) ? 0 : n; };
+  const eur = n => (Number(n) || 0).toFixed(2).replace('.', ',') + ' €';
+  const CNAME = (() => { let dn = null; try { dn = new Intl.DisplayNames(['de'], { type: 'region' }); } catch (e) {} return cc => { try { return dn ? dn.of(cc) : cc; } catch (e) { return cc; } }; })();
+
+  const PLENTY_ID = 67841, WAREHOUSE = 102, VAT_COUNTRY = 15;
+  const PRICE_IDS = [34, 22, 64];               // VK PlentyShop → Woocommerce → Manuell Sales
+  const TPL = { offer: -59, order_confirmation: -61 }; // E-Mail-Vorlagen „Angebot PDF-Anhang“, „Auftragsbestätigung PDF-Anhang“
+
+  /* ---------- UI ---------- */
+  const root = document.createElement('div'); window.__QE = root;
+  root.innerHTML = `
+<style>
+#kn{position:fixed;inset:0;z-index:2147483000;background:#f4f6f8;font:13px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d2a33;display:flex;flex-direction:column}
+#kn nav.top{display:flex;gap:4px;padding:6px 12px 0;background:#102a36}
+#kn nav.top a{color:#cfe0e8;text-decoration:none;padding:7px 18px;border-radius:6px 6px 0 0;font-weight:600;background:#1b3340}
+#kn nav.top a:hover{background:#24475a;color:#fff}
+#kn nav.top a.on{background:#173f52;color:#fff;box-shadow:inset 0 3px 0 #2e9a6b}
+#kn .wrap{flex:1;overflow:auto;padding:14px 16px 40px}
+#kn .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:1500px}
+#kn .card{background:#fff;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.12);padding:14px 16px}
+#kn .card.full{grid-column:1/-1}
+#kn h2{margin:0 0 10px;font-size:16px;display:flex;align-items:center;gap:10px}
+#kn h2 .n{display:inline-flex;width:24px;height:24px;border-radius:50%;background:#173f52;color:#fff;align-items:center;justify-content:center;font-size:13px}
+#kn label{display:block;font-size:11px;color:#4b6470;margin:6px 0 2px}
+#kn input,#kn select,#kn textarea{width:100%;box-sizing:border-box;padding:7px 8px;border:1px solid #b9c4ca;border-radius:5px;font:inherit;font-size:13px;background:#fff}
+#kn input:focus,#kn select:focus{outline:2px solid #2e7d9a33;border-color:#2e7d9a}
+#kn input.bad{border-color:#c00000;background:#fff3f3}
+#kn .row{display:flex;gap:10px}#kn .row>div{flex:1}#kn .row>div.s{flex:0 0 110px}#kn .row>div.xs{flex:0 0 90px}
+#kn button{padding:7px 13px;border:0;border-radius:5px;background:#2e7d9a;color:#fff;cursor:pointer;font:inherit;font-weight:600}
+#kn button.sec{background:#45606d}#kn button.ok{background:#2e9a6b}#kn button.warn{background:#d68a00}
+#kn button:disabled{opacity:.45;cursor:default}
+#kn .tabs{display:flex;gap:6px;margin-bottom:8px}
+#kn .tabs button{background:#e6ecef;color:#24475a}#kn .tabs button.on{background:#173f52;color:#fff}
+#kn .hits{border:1px solid #d5dde1;border-radius:5px;max-height:220px;overflow:auto;margin-top:4px}
+#kn .hit{padding:6px 9px;border-bottom:1px solid #eef2f4;cursor:pointer}
+#kn .hit:hover{background:#eef6fa}#kn .hit small{color:#6a7f89}
+#kn .sel{background:#e8f5ee;border:1px solid #9fd3b6;border-radius:6px;padding:8px 10px;margin-top:8px}
+#kn table{border-collapse:collapse;width:100%}
+#kn th{background:#dfe6ea;text-align:left;padding:6px;font-weight:600;white-space:nowrap}
+#kn td{padding:5px 6px;border-bottom:1px solid #e6ebee;vertical-align:middle}
+#kn td input{padding:5px 6px}
+#kn td.r,#kn th.r{text-align:right}
+#kn .tot td{font-weight:700;border-top:2px solid #c9d4da}
+#kn .muted{color:#6a7f89}
+#kn .msg{margin-top:10px;font-weight:600;white-space:pre-wrap}
+#kn .err{color:#c00000}#kn .good{color:#1f7a4d}
+#kn .modal{position:fixed;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;z-index:30}
+#kn .modal .box{background:#fff;border-radius:10px;width:min(1000px,94vw);height:92vh;display:flex;flex-direction:column;padding:12px 16px}
+#kn .modal .ph{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+#kn .modal iframe{flex:1;border:1px solid #d5dde1;border-radius:4px;width:100%}
+#kn #kn-busy{position:fixed;inset:0;background:rgba(6,38,51,.55);z-index:40;display:flex;align-items:center;justify-content:center}
+#kn #kn-busy .bx{background:#fff;border-radius:12px;padding:26px 40px;min-width:360px;text-align:center}
+#kn #kn-busy .t1{font-size:18px;font-weight:700;margin-top:12px}#kn #kn-busy .t2{color:#2e7d9a;font-weight:700;margin-top:6px}
+#kn #kn-busy .sp{width:36px;height:36px;margin:0 auto;border:4px solid #e6ecef;border-top-color:#2e7d9a;border-radius:50%;animation:knspin .8s linear infinite}
+@keyframes knspin{to{transform:rotate(360deg)}}
+#kn .done{background:#e8f5ee;border:2px solid #2e9a6b}
+#kn .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+</style>
+<div id="kn">
+ <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a href="index.html?tab=o">Aufträge</a><a class="on" href="index.html?tab=n">Neuer Auftrag</a></nav>
+ <div class="wrap"><div class="grid">
+
+  <div class="card" id="c-kunde">
+   <h2><span class="n">1</span>Kunde</h2>
+   <div class="tabs"><button data-m="find" class="on">Bestehender Kunde</button><button data-m="new">Neuer Kunde</button></div>
+   <div id="k-find">
+    <input id="k-q" placeholder="Suche: Firma, Name, E-Mail, Kundennummer …">
+    <div class="hits" id="k-hits" style="display:none"></div>
+   </div>
+   <div id="k-new" style="display:none">
+    <div class="row"><div><label>Firma</label><input id="n-firma" data-max="50"></div><div><label>USt-ID</label><input id="n-vat" placeholder="z. B. DE123456789"></div></div>
+    <div class="row"><div class="xs"><label>Anrede</label><select id="n-gender"><option value="">–</option><option value="male">Herr</option><option value="female">Frau</option><option value="diverse">Divers</option></select></div><div><label>Vorname</label><input id="n-vn"></div><div><label>Nachname</label><input id="n-nn"></div></div>
+    <div class="row"><div><label>E-Mail *</label><input id="n-mail" type="email"></div><div><label>Telefon</label><input id="n-tel"></div></div>
+    <div class="row"><div><label>Kundenklasse</label><select id="n-class"></select></div><div><label>Zahlungsziel (Tage)</label><input id="n-ziel" value="14"></div></div>
+   </div>
+   <div id="k-sel"></div>
+  </div>
+
+  <div class="card" id="c-addr">
+   <h2><span class="n">2</span>Adressen</h2>
+   <div class="muted" id="a-hint">Erst Kunde wählen oder neu anlegen.</div>
+   <div id="a-form" style="display:none">
+    <b>Rechnungsadresse</b>
+    <div id="a-bill"></div>
+    <label style="display:flex;gap:6px;align-items:center;margin-top:10px;font-size:13px;color:#1d2a33"><input type="checkbox" id="a-same" checked style="width:auto"> Lieferadresse = Rechnungsadresse</label>
+    <div id="a-shipwrap" style="display:none;margin-top:6px"><b>Lieferadresse</b><div id="a-ship"></div></div>
+   </div>
+  </div>
+
+  <div class="card full" id="c-pos">
+   <h2><span class="n">3</span>Artikel</h2>
+   <div style="position:relative;max-width:620px"><input id="p-q" placeholder="Artikel suchen: Artikelnummer, Name, EAN …"><div class="hits" id="p-hits" style="display:none;position:absolute;left:0;right:0;background:#fff;z-index:5"></div></div>
+   <table style="margin-top:10px"><thead><tr><th>Nr.</th><th>Artikel</th><th class="r" style="width:80px">Menge</th><th class="r" style="width:110px">Einzelpreis brutto</th><th class="r" style="width:80px">Rabatt %</th><th class="r" style="width:110px">Summe</th><th style="width:30px"></th></tr></thead><tbody id="p-body"></tbody>
+   <tfoot><tr><td colspan="5" class="r">Versandkosten brutto</td><td class="r"><input id="p-ship" value="0" style="width:90px;text-align:right"></td><td></td></tr>
+   <tr class="tot"><td colspan="5" class="r">Gesamt brutto</td><td class="r" id="p-total">0,00 €</td><td></td></tr></tfoot></table>
+  </div>
+
+  <div class="card full" id="c-fin">
+   <h2><span class="n">4</span>Abschließen</h2>
+   <div class="row">
+    <div><label>Art</label><select id="f-type"><option value="7">Angebot</option><option value="1">Auftrag</option></select></div>
+    <div><label>Zahlungsart</label><select id="f-pay"></select></div>
+    <div><label>Versand</label><select id="f-ship"></select></div>
+    <div><label>Status</label><select id="f-status"></select></div>
+    <div><label>Kunden-Referenz / Bestellnr. (optional)</label><input id="f-ref"></div>
+   </div>
+   <label>Notiz zum Auftrag (optional, intern)</label><textarea id="f-note" rows="2"></textarea>
+   <div class="actions"><button class="ok" id="f-go" style="font-size:15px;padding:10px 22px">Angebot erstellen</button><button class="sec" id="f-reset">Alles leeren</button></div>
+   <div class="msg" id="f-msg"></div>
+  </div>
+
+  <div class="card full done" id="c-done" style="display:none"></div>
+ </div></div>
+</div>`;
+  document.body.appendChild(root);
+  const $ = s => root.querySelector(s);
+
+  /* ---------- Stammdaten ---------- */
+  let CTRY = {}, PAYS = [], SHIPS = [], CLASSES = {}, STATUSES = [];
+  try {
+    const [c, p, s, cl, st] = await Promise.all([api('/rest/orders/shipping/countries'), api('/rest/payments/methods'), api('/rest/orders/shipping/presets'), api('/rest/accounts/contacts/classes'), api('/rest/orders/statuses?itemsPerPage=250')]);
+    arr(c).forEach(x => CTRY[x.id] = x.isoCode2);
+    PAYS = arr(p).filter(x => x.pluginKey === 'plenty' && ['INVOICE', 'PREPAYMENT', 'CASH', 'PAYPAL', 'COD', 'DEBIT'].includes(x.paymentKey));
+    SHIPS = arr(s).filter(x => x && x.id);
+    CLASSES = cl || {};
+    STATUSES = arr(st).map(x => ({ id: x.statusId, name: (x.names && (x.names.de || x.names.en)) || x.statusId }));
+  } catch (e) { $('#f-msg').innerHTML = '<span class="err">Stammdaten konnten nicht geladen werden: ' + esc(e.message) + '</span>'; }
+  const PAYNAME = { INVOICE: 'Rechnung', PREPAYMENT: 'Vorkasse', CASH: 'Barzahlung', PAYPAL: 'PayPal', COD: 'Nachnahme', DEBIT: 'Lastschrift' };
+  $('#f-pay').innerHTML = PAYS.map(p => `<option value="${p.id}"${p.paymentKey === 'INVOICE' ? ' selected' : ''}>${esc(PAYNAME[p.paymentKey] || p.name)}</option>`).join('');
+  $('#f-ship').innerHTML = SHIPS.map(s => `<option value="${s.id}">${esc(s.backendName)}</option>`).join('');
+  $('#n-class').innerHTML = Object.entries(CLASSES).map(([id, n]) => `<option value="${id}"${id == 2 ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  const ctryOpts = sel => Object.entries(CTRY).map(([id, iso]) => [id, CNAME(iso) + ' (' + iso + ')']).sort((a, b) => a[1].localeCompare(b[1], 'de')).map(([id, n]) => `<option value="${id}"${id == sel ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  function fillStatus() {
+    const t = $('#f-type').value;
+    const ids = t === '7' ? ['2'] : ['3', '5', '5.1', '4'];
+    const def = t === '7' ? '2' : '5';
+    $('#f-status').innerHTML = ids.map(i => { const s = STATUSES.find(x => String(x.id) === i); return `<option value="${i}"${i === def ? ' selected' : ''}>${i} | ${esc(s ? s.name : '')}</option>`; }).join('');
+    $('#f-go').textContent = t === '7' ? 'Angebot erstellen' : 'Auftrag erstellen';
+  }
+  $('#f-type').onchange = fillStatus; fillStatus();
+
+  /* ---------- Adressformular ---------- */
+  const AF = [['name1', 'Firma', 50], ['name2', 'Vorname', 50], ['name3', 'Nachname', 50], ['name4', 'Namenszusatz', 50], ['address1', 'Straße', 50], ['address2', 'Hausnr.', 10], ['address3', 'Adresszusatz', 50], ['postalCode', 'PLZ', 10], ['town', 'Ort', 40]];
+  function addrForm(el, a = {}) {
+    const f = k => AF.find(x => x[0] === k);
+    const inp = k => { const [key, l, max] = f(k); return `<div${key === 'address2' || key === 'postalCode' ? ' class="s"' : ''}><label>${l}</label><input data-k="${key}" data-max="${max}" value="${esc(a[key] || '')}"></div>`; };
+    el.innerHTML = `<div class="row">${inp('name1')}</div><div class="row">${inp('name2')}${inp('name3')}</div><div class="row">${inp('address1')}${inp('address2')}</div><div class="row">${inp('address3')}${inp('name4')}</div><div class="row">${inp('postalCode')}${inp('town')}<div><label>Land</label><select data-k="countryId">${ctryOpts(a.countryId || 1)}</select></div></div>`;
+    el.querySelectorAll('input[data-max]').forEach(i => i.oninput = () => i.classList.toggle('bad', i.value.length > +i.dataset.max));
+  }
+  const readAddr = el => { const o = {}; el.querySelectorAll('[data-k]').forEach(i => o[i.dataset.k] = i.dataset.k === 'countryId' ? Number(i.value) : i.value.trim()); return o; };
+  function addrErrors(a, label) {
+    const e = [];
+    if (!a.name1 && !a.name2 && !a.name3) e.push(label + ': Name/Firma fehlt');
+    if (!a.address1) e.push(label + ': Straße fehlt');
+    if (!a.address2 && !/packstation|postfiliale/i.test(a.address1)) e.push(label + ': Hausnummer fehlt');
+    if (!a.postalCode) e.push(label + ': PLZ fehlt');
+    if (!a.town) e.push(label + ': Ort fehlt');
+    if ((CTRY[a.countryId] || 'DE') === 'DE' && a.postalCode && !/^\d{5}$/.test(a.postalCode)) e.push(label + ': PLZ muss 5-stellig sein');
+    AF.forEach(([k, l, m]) => { if ((a[k] || '').length > m) e.push(label + ': ' + l + ' zu lang'); });
+    return e;
+  }
+  $('#a-same').onchange = () => { $('#a-shipwrap').style.display = $('#a-same').checked ? 'none' : ''; if (!$('#a-same').checked && !$('#a-ship').innerHTML) addrForm($('#a-ship'), readAddr($('#a-bill'))); };
+
+  /* ---------- Kunde ---------- */
+  let MODE = 'find', CUST = null; // CUST = {contactId, name, email, billId, shipId}
+  root.querySelectorAll('#c-kunde .tabs button').forEach(b => b.onclick = () => {
+    MODE = b.dataset.m; root.querySelectorAll('#c-kunde .tabs button').forEach(x => x.classList.toggle('on', x === b));
+    $('#k-find').style.display = MODE === 'find' ? '' : 'none'; $('#k-new').style.display = MODE === 'new' ? '' : 'none';
+    if (MODE === 'new') { CUST = null; $('#k-sel').innerHTML = ''; $('#a-hint').style.display = 'none'; $('#a-form').style.display = ''; addrForm($('#a-bill'), { name1: $('#n-firma').value, name2: $('#n-vn').value, name3: $('#n-nn').value, countryId: 1 }); }
+    else { $('#a-form').style.display = CUST ? '' : 'none'; $('#a-hint').style.display = CUST ? 'none' : ''; }
+  });
+  // Firma/Name aus „Neuer Kunde“ in Rechnungsadresse übernehmen, solange dort noch nichts anderes steht
+  [['n-firma', 'name1'], ['n-vn', 'name2'], ['n-nn', 'name3']].forEach(([id, k]) => { $('#' + id).addEventListener('input', () => { const i = $('#a-bill').querySelector(`[data-k="${k}"]`); if (i && (!i.value || i.dataset.auto)) { i.value = $('#' + id).value; i.dataset.auto = '1'; } }); });
+
+  let kt;
+  $('#k-q').oninput = () => { clearTimeout(kt); kt = setTimeout(findCustomer, 350); };
+  async function findCustomer() {
+    const q = $('#k-q').value.trim(); const box = $('#k-hits');
+    if (q.length < 2) { box.style.display = 'none'; return; }
+    box.style.display = ''; box.innerHTML = '<div class="hit muted">Suche …</div>';
+    try {
+      const j = await api('/rest/accounts/contacts?itemsPerPage=15&with=accounts,options&fullText=' + encodeURIComponent(q));
+      const list = j.entries || [];
+      if (!list.length) { box.innerHTML = '<div class="hit muted">Kein Kunde gefunden – oben auf „Neuer Kunde“ wechseln.</div>'; return; }
+      box.innerHTML = list.map(c => {
+        const comp = (c.accounts || []).map(a => a.companyName).filter(Boolean).join(', ');
+        const mail = c.email || ((c.options || []).find(o => o.typeId == 2) || {}).value || '';
+        return `<div class="hit" data-id="${c.id}"><b>${esc(comp || ((c.firstName || '') + ' ' + (c.lastName || '')).trim() || '(ohne Name)')}</b>${comp && (c.firstName || c.lastName) ? ' · ' + esc(c.firstName + ' ' + c.lastName) : ''}<br><small>Kunde ${c.id}${mail ? ' · ' + esc(mail) : ''}${c.lastOrderAt ? ' · letzte Bestellung ' + esc(c.lastOrderAt.slice(0, 10)) : ''}</small></div>`;
+      }).join('');
+      box.querySelectorAll('.hit[data-id]').forEach(h => h.onclick = () => pickCustomer(list.find(c => c.id == h.dataset.id)));
+    } catch (e) { box.innerHTML = '<div class="hit err">' + esc(e.message) + '</div>'; }
+  }
+  async function pickCustomer(c) {
+    $('#k-hits').style.display = 'none';
+    const [bills, ships] = await Promise.all([api(`/rest/accounts/contacts/${c.id}/addresses?typeId=1`).catch(() => []), api(`/rest/accounts/contacts/${c.id}/addresses?typeId=2`).catch(() => [])]);
+    const b = arr(bills)[0] || {}, s = arr(ships)[0] || b;
+    const comp = (c.accounts || []).map(a => a.companyName).filter(Boolean).join(', ');
+    const mail = c.email || ((b.options || []).find(o => o.typeId == 5) || {}).value || '';
+    CUST = { contactId: c.id, name: comp || (c.firstName + ' ' + c.lastName).trim(), email: mail, billId: b.id || null, shipId: s.id || null, bill: b, ship: s };
+    $('#k-sel').innerHTML = `<div class="sel"><b>✔ ${esc(CUST.name || 'Kunde ' + c.id)}</b> <span class="muted">· Kunde ${c.id}${mail ? ' · ' + esc(mail) : ''}</span> <a href="#" id="k-clear" style="float:right">ändern</a></div>`;
+    $('#k-clear').onclick = e => { e.preventDefault(); CUST = null; $('#k-sel').innerHTML = ''; $('#a-form').style.display = 'none'; $('#a-hint').style.display = ''; $('#k-q').focus(); };
+    $('#a-hint').style.display = 'none'; $('#a-form').style.display = '';
+    addrForm($('#a-bill'), b);
+    const same = !s.id || s.id === b.id;
+    $('#a-same').checked = same; $('#a-shipwrap').style.display = same ? 'none' : '';
+    if (!same) addrForm($('#a-ship'), s); else $('#a-ship').innerHTML = '';
+  }
+
+  /* ---------- Positionen ---------- */
+  let POS = [];
+  let pt;
+  $('#p-q').oninput = () => { clearTimeout(pt); pt = setTimeout(findItem, 300); };
+  $('#p-q').onkeydown = e => { if (e.key === 'Escape') $('#p-hits').style.display = 'none'; };
+  async function findItem() {
+    const q = $('#p-q').value.trim(); const box = $('#p-hits');
+    if (q.length < 2) { box.style.display = 'none'; return; }
+    box.style.display = ''; box.innerHTML = '<div class="hit muted">Suche …</div>';
+    const w = '&with=variationSalesPrices,variationBarcodes,images&isActive=true&itemsPerPage=20';
+    try {
+      const reqs = [api('/rest/items/variations?numberFuzzy=' + encodeURIComponent(q) + w), api('/rest/items/variations?itemName=' + encodeURIComponent(q) + w)];
+      if (/^\d{8,14}$/.test(q)) reqs.push(api('/rest/items/variations?barcode=' + q + w));
+      const res = await Promise.all(reqs.map(p => p.catch(() => ({ entries: [] }))));
+      const seen = new Set(); const list = [];
+      res.forEach(r => (r.entries || []).forEach(v => { if (!seen.has(v.id)) { seen.add(v.id); list.push(v); } }));
+      if (!list.length) { box.innerHTML = '<div class="hit muted">Nichts gefunden.</div>'; return; }
+      box.innerHTML = list.slice(0, 25).map(v => `<div class="hit" data-id="${v.id}"><b>${esc(v.number)}</b> · ${esc(v.name || v.itemId)}<br><small>${eur(priceOf(v))} brutto</small></div>`).join('');
+      box.querySelectorAll('.hit[data-id]').forEach(h => h.onclick = () => { addPos(list.find(v => v.id == h.dataset.id)); box.style.display = 'none'; $('#p-q').value = ''; $('#p-q').focus(); });
+    } catch (e) { box.innerHTML = '<div class="hit err">' + esc(e.message) + '</div>'; }
+  }
+  function priceOf(v) {
+    for (const id of PRICE_IDS) { const p = (v.variationSalesPrices || []).find(x => x.salesPriceId == id); if (p && Number(p.price) > 0) return Number(p.price); }
+    return 0;
+  }
+  async function addPos(v) {
+    let name = v.name;
+    if (!name) { try { const it = await api('/rest/items/' + v.itemId); name = ((it.texts || []).find(t => t.lang === 'de') || {}).name1 || ''; } catch (e) {} }
+    const ex = POS.find(p => p.vid === v.id);
+    if (ex) ex.qty++; else POS.push({ vid: v.id, itemId: v.itemId, number: v.number, name: name || v.number, qty: 1, price: priceOf(v), disc: 0 });
+    renderPos();
+  }
+  function renderPos() {
+    $('#p-body').innerHTML = POS.map((p, i) => `<tr data-i="${i}"><td><b>${esc(p.number)}</b></td><td><input data-f="name" value="${esc(p.name)}"></td><td class="r"><input data-f="qty" value="${p.qty}" style="text-align:right"></td><td class="r"><input data-f="price" value="${p.price.toFixed(2).replace('.', ',')}" style="text-align:right"></td><td class="r"><input data-f="disc" value="${String(p.disc).replace('.', ',')}" style="text-align:right"></td><td class="r" data-sum>${eur(line(p))}</td><td><button class="sec" data-del title="Entfernen" style="padding:3px 8px">✕</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Noch keine Artikel – oben suchen und anklicken.</td></tr>';
+    $('#p-body').querySelectorAll('tr[data-i]').forEach(tr => {
+      const p = POS[+tr.dataset.i];
+      tr.querySelectorAll('input[data-f]').forEach(inp => inp.oninput = () => {
+        const f = inp.dataset.f; p[f] = f === 'name' ? inp.value : Math.max(0, num(inp.value));
+        inp.classList.toggle('bad', (f === 'qty' && !(p.qty > 0)) || (f === 'price' && !(p.price > 0)));
+        tr.querySelector('[data-sum]').textContent = eur(line(p)); total();
+      });
+      tr.querySelector('[data-del]').onclick = () => { POS.splice(+tr.dataset.i, 1); renderPos(); };
+    });
+    total();
+  }
+  const line = p => p.qty * p.price * (1 - (p.disc || 0) / 100);
+  function total() { $('#p-total').textContent = eur(POS.reduce((s, p) => s + line(p), 0) + num($('#p-ship').value)); }
+  $('#p-ship').oninput = total;
+  renderPos();
+
+  /* ---------- Busy ---------- */
+  function busy(t1, t2) {
+    let ov = $('#kn-busy');
+    if (t1 === false) { if (ov) ov.remove(); return; }
+    if (!ov) { ov = document.createElement('div'); ov.id = 'kn-busy'; ov.innerHTML = '<div class="bx"><div class="sp"></div><div class="t1"></div><div class="t2"></div></div>'; $('#kn').appendChild(ov); }
+    ov.querySelector('.t1').textContent = t1; ov.querySelector('.t2').textContent = t2 || '';
+  }
+
+  /* ---------- Erstellen ---------- */
+  const msg = (t, cls) => { $('#f-msg').innerHTML = `<span class="${cls || ''}">${t}</span>`; };
+  async function createAddress(contactId, a, typeId, email) {
+    const body = Object.assign({}, a, { typeId, options: email ? [{ typeId: 5, value: email }] : [] });
+    const r = await api(`/rest/accounts/contacts/${contactId}/addresses?typeId=${typeId}`, { method: 'POST', body: JSON.stringify(body) });
+    return r.id || (r.data && r.data.id);
+  }
+  async function createCustomer(bill, ship) {
+    const firma = $('#n-firma').value.trim(), mail = $('#n-mail').value.trim();
+    busy('Lege Kunden an …', firma || ($('#n-vn').value + ' ' + $('#n-nn').value));
+    let accountId = null;
+    if (firma) {
+      const acc = await api('/rest/accounts', { method: 'POST', body: JSON.stringify({ companyName: firma, taxIdNumber: $('#n-vat').value.trim(), timeForPaymentAllowedDays: Math.round(num($('#n-ziel').value)) }) });
+      accountId = acc.id;
+    }
+    const options = [];
+    if (mail) options.push({ typeId: 2, subTypeId: 4, value: mail, priority: 0 });
+    if ($('#n-tel').value.trim()) options.push({ typeId: 1, subTypeId: 4, value: $('#n-tel').value.trim(), priority: 0 });
+    const c = await api('/rest/accounts/contacts', { method: 'POST', body: JSON.stringify({ typeId: 1, classId: Number($('#n-class').value) || 1, firstName: $('#n-vn').value.trim(), lastName: $('#n-nn').value.trim() || firma, gender: $('#n-gender').value || null, lang: 'de', plentyId: PLENTY_ID, referrerId: 0, options }) });
+    const contactId = c.id;
+    let linkWarn = '';
+    if (accountId) {
+      // Kontakt mit Firma verknüpfen (Plenty-Route wird nacheinander probiert)
+      let linked = false;
+      for (const [url, m, b] of [[`/rest/accounts/${accountId}/contacts/${contactId}`, 'POST', {}], [`/rest/accounts/${accountId}/contacts`, 'POST', { contactId }], [`/rest/accounts/contacts/${contactId}`, 'PUT', { accountId }]]) {
+        try { await api(url, { method: m, body: JSON.stringify(b) }); const chk = await api(`/rest/accounts/${accountId}/contacts`); if (arr(chk).some(x => x.id == contactId)) { linked = true; break; } } catch (e) {}
+      }
+      if (!linked) linkWarn = 'Hinweis: Firma wurde angelegt, aber nicht automatisch mit dem Kontakt verknüpft (in der Adresse steht die Firma trotzdem).';
+    }
+    busy('Lege Adressen an …');
+    const billId = await createAddress(contactId, bill, 1, mail);
+    const shipId = ship ? await createAddress(contactId, ship, 2, mail) : await createAddress(contactId, bill, 2, mail);
+    return { contactId, name: firma || ($('#n-vn').value + ' ' + $('#n-nn').value).trim(), email: mail, billId, shipId, linkWarn };
+  }
+  async function saveExistingAddress(id, a) {
+    if (!id) return;
+    await api('/rest/accounts/addresses/' + id, { method: 'PUT', body: JSON.stringify(a) });
+  }
+
+  $('#f-go').onclick = async () => {
+    const isOffer = $('#f-type').value === '7';
+    const bill = $('#a-form').style.display === 'none' ? null : readAddr($('#a-bill'));
+    const ship = $('#a-same').checked ? null : readAddr($('#a-ship'));
+    const errs = [];
+    if (MODE === 'find' && !CUST) errs.push('Kein Kunde gewählt.');
+    if (MODE === 'new') { if (!$('#n-mail').value.trim()) errs.push('E-Mail fehlt.'); if (!$('#n-firma').value.trim() && !$('#n-nn').value.trim()) errs.push('Firma oder Nachname fehlt.'); }
+    if (bill) errs.push(...addrErrors(bill, 'Rechnung')); else errs.push('Adresse fehlt.');
+    if (ship) errs.push(...addrErrors(ship, 'Lieferung'));
+    if (!POS.length) errs.push('Keine Artikel.');
+    POS.forEach(p => { if (!(p.qty > 0)) errs.push(p.number + ': Menge fehlt'); if (!(p.price > 0)) errs.push(p.number + ': Preis darf nicht 0 sein'); });
+    if (errs.length) return msg('✖ Bitte prüfen:\n• ' + errs.join('\n• '), 'err');
+    $('#f-go').disabled = true;
+    try {
+      let cust = CUST;
+      if (MODE === 'new') cust = await createCustomer(bill, ship);
+      else {
+        // geänderte Adressen des bestehenden Kunden speichern
+        busy('Speichere Adressen …');
+        const changed = (a, o) => o && Object.keys(a).some(k => String(a[k] ?? '') !== String(o[k] ?? ''));
+        if (changed(bill, cust.bill)) await saveExistingAddress(cust.billId, bill);
+        if (ship) { if (cust.shipId && cust.shipId !== cust.billId) { if (changed(ship, cust.ship)) await saveExistingAddress(cust.shipId, ship); } else { cust.shipId = await createAddress(cust.contactId, ship, 2, cust.email); } }
+        else cust.shipId = cust.billId;
+      }
+      busy(isOffer ? 'Erstelle Angebot …' : 'Erstelle Auftrag …');
+      const shipProfile = $('#f-ship').value;
+      const props = [{ typeId: 3, value: String($('#f-pay').value) }, { typeId: 2, value: String(shipProfile) }, { typeId: 6, value: 'de' }, { typeId: 1, value: String(WAREHOUSE) }];
+      if ($('#f-ref').value.trim()) props.push({ typeId: 7, value: $('#f-ref').value.trim() });
+      const items = POS.map(p => ({ typeId: 1, referrerId: 0, itemVariationId: p.vid, quantity: p.qty, orderItemName: p.name, countryVatId: VAT_COUNTRY, vatField: 0, shippingProfileId: Number(shipProfile), properties: [{ typeId: 1, value: String(WAREHOUSE) }], amounts: [{ isSystemCurrency: true, currency: 'EUR', exchangeRate: 1, priceOriginalGross: +p.price.toFixed(2), discount: +(p.disc || 0), isPercentage: true }] }));
+      items.push({ typeId: 6, referrerId: 0, itemVariationId: 0, quantity: 1, orderItemName: 'Versandkosten', countryVatId: VAT_COUNTRY, vatField: 0, amounts: [{ isSystemCurrency: true, currency: 'EUR', exchangeRate: 1, priceOriginalGross: +num($('#p-ship').value).toFixed(2) }] });
+      const order = await api('/rest/orders', { method: 'POST', body: JSON.stringify({
+        typeId: Number($('#f-type').value), plentyId: PLENTY_ID, referrerId: 0, statusId: Number($('#f-status').value),
+        properties: props,
+        addressRelations: [{ typeId: 1, addressId: cust.billId }, { typeId: 2, addressId: cust.shipId || cust.billId }],
+        relations: [{ referenceType: 'contact', referenceId: cust.contactId, relation: 'receiver' }],
+        orderItems: items,
+      }) });
+      if ($('#f-note').value.trim()) { try { await api('/rest/comments', { method: 'POST', body: JSON.stringify({ referenceType: 'order', referenceValue: order.id, text: $('#f-note').value.trim(), isVisibleForContact: false }) }); } catch (e) {} }
+      busy(false);
+      done(order, cust, isOffer);
+    } catch (e) { busy(false); msg('✖ ' + e.message, 'err'); }
+    $('#f-go').disabled = false;
+  };
+
+  /* ---------- Ergebnis: PDF + E-Mail ---------- */
+  async function findDoc(id, type) { const j = await api('/rest/orders/documents/find?orderId=' + id + '&type=' + type); return (j.entries || []).filter(d => d.type === type).sort((a, b) => b.id - a.id)[0]; }
+  async function ensureDoc(id, type) {
+    let d = await findDoc(id, type);
+    if (!d) { await api(`/rest/orders/${id}/documents/${type}/generate`, { method: 'POST', body: '{}' }); }
+    for (let i = 0; i < 30 && !(d && d.status === 'done'); i++) { await new Promise(r => setTimeout(r, 1000)); d = await findDoc(id, type); }
+    if (!d || d.status !== 'done') throw new Error('Dokument wurde nicht fertig erstellt');
+    return d;
+  }
+  async function showPdf(d, title) {
+    const r = await fetch('/rest/documents/' + d.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
+    if (!r.ok) throw new Error('Download ' + r.status);
+    const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: 'application/pdf' }));
+    const m = document.createElement('div'); m.className = 'modal';
+    m.innerHTML = `<div class="box"><div class="ph"><h3 style="margin:0">${esc(title)}</h3><span class="muted">${esc(d.numberWithPrefix || '')}</span><span style="margin-left:auto;display:flex;gap:8px"><button data-p>🖨 Drucken</button><a class="btnl" href="${url}" download="${esc(title)}.pdf" style="padding:7px 13px;border-radius:5px;background:#45606d;color:#fff;text-decoration:none">⬇ Download</a><button class="sec" data-x>✕ Schließen</button></span></div><iframe src="${url}"></iframe></div>`;
+    $('#kn').appendChild(m);
+    m.querySelector('[data-x]').onclick = () => m.remove();
+    m.onclick = e => { if (e.target === m) m.remove(); };
+    m.querySelector('[data-p]').onclick = () => { try { m.querySelector('iframe').contentWindow.print(); } catch (e) { window.open(url, '_blank'); } };
+  }
+  function done(order, cust, isOffer) {
+    const dtype = isOffer ? 'offer' : 'order_confirmation';
+    const dname = isOffer ? 'Angebot' : 'Auftragsbestätigung';
+    const box = $('#c-done'); box.style.display = '';
+    box.innerHTML = `<h2>✔ ${isOffer ? 'Angebot' : 'Auftrag'} <a href="/plenty/terra/order/order-ui/${order.id}" target="_blank" rel="noopener">${order.id}</a> erstellt</h2>
+      <div>Kunde: <b>${esc(cust.name)}</b> (Kunde ${cust.contactId})${cust.email ? ' · ' + esc(cust.email) : ''}</div>
+      ${cust.linkWarn ? `<div class="err" style="margin-top:6px">${esc(cust.linkWarn)}</div>` : ''}
+      <div class="actions">
+        <button id="d-pdf">📄 ${dname} anzeigen</button>
+        <button class="warn" id="d-mail">✉ ${dname} per E-Mail senden</button>
+        ${isOffer ? '' : '<button class="sec" id="d-inv">🧾 Rechnung anzeigen</button>'}
+        <button class="sec" id="d-new">＋ Neuer Vorgang</button>
+      </div><div class="msg" id="d-msg"></div>`;
+    box.scrollIntoView({ behavior: 'smooth' });
+    const dm = (t, c) => box.querySelector('#d-msg').innerHTML = `<span class="${c || ''}">${t}</span>`;
+    box.querySelector('#d-pdf').onclick = async () => { try { busy(dname + ' wird erstellt …'); const d = await ensureDoc(order.id, dtype); busy(false); await showPdf(d, dname + ' ' + order.id); } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); } };
+    if (box.querySelector('#d-inv')) box.querySelector('#d-inv').onclick = async () => { try { busy('Rechnung wird erstellt …'); const d = await ensureDoc(order.id, 'invoice'); busy(false); await showPdf(d, 'Rechnung ' + order.id); } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); } };
+    box.querySelector('#d-mail').onclick = async () => {
+      if (!confirm(`${dname} für ${order.id} jetzt per E-Mail senden${cust.email ? ' an ' + cust.email : ''}?`)) return;
+      try {
+        busy(dname + ' wird erstellt …'); await ensureDoc(order.id, dtype);
+        busy('E-Mail wird gesendet …', cust.email || '');
+        const r = await api('/rest/mail_templates/email_service/sendEmail/' + TPL[dtype], { method: 'POST', body: JSON.stringify({ contacts: [], orders: [order.id], emails: [], lang: 'de', receiver: 0, plentyId: PLENTY_ID }) });
+        busy(false);
+        if (r && (r.success === 1 || r.success === true)) dm('✔ E-Mail gesendet' + (cust.email ? ' an ' + esc(cust.email) : ''), 'good');
+        else dm('✖ ' + esc((r && r.message) || 'E-Mail konnte nicht gesendet werden'), 'err');
+      } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); }
+    };
+    box.querySelector('#d-new').onclick = () => reset();
+  }
+  function reset() {
+    CUST = null; POS = []; renderPos();
+    ['#k-q', '#n-firma', '#n-vat', '#n-vn', '#n-nn', '#n-mail', '#n-tel', '#f-ref', '#f-note'].forEach(s => $(s).value = '');
+    $('#p-ship').value = '0'; $('#k-sel').innerHTML = ''; $('#k-hits').style.display = 'none';
+    $('#a-form').style.display = MODE === 'new' ? '' : 'none'; $('#a-hint').style.display = MODE === 'new' ? 'none' : '';
+    if (MODE === 'new') addrForm($('#a-bill'), { countryId: 1 });
+    $('#a-same').checked = true; $('#a-shipwrap').style.display = 'none'; $('#a-ship').innerHTML = '';
+    $('#c-done').style.display = 'none'; $('#f-msg').innerHTML = ''; total();
+    root.querySelector('.wrap').scrollTop = 0;
+  }
+  $('#f-reset').onclick = () => { if (confirm('Alle Eingaben leeren?')) reset(); };
+})();

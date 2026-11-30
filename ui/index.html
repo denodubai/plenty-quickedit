@@ -6,7 +6,7 @@
 <script>
 // Lädt das Werkzeug immer frisch (kein alter Browser-Cache nach Updates)
 var s = document.createElement('script');
-s.src = (/[?&]tab=o\b/.test(location.search) ? 'orders.js' : 'app.js') + '?v=' + Date.now();
+s.src = (/[?&]tab=o\b/.test(location.search) ? 'orders.js' : /[?&]tab=n\b/.test(location.search) ? 'neworder.js' : 'app.js') + '?v=' + Date.now();
 document.body.appendChild(s);
 </script>
 </body></html>
