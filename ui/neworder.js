@@ -158,7 +158,7 @@
     const def = t === '7' ? '2' : '5';
     $('#f-status').innerHTML = ids.map(i => { const s = STATUSES.find(x => String(x.id) === i); return `<option value="${i}"${i === def ? ' selected' : ''}>${i} | ${esc(s ? s.name : '')}</option>`; }).join('');
     $('#f-go').textContent = t === '7' ? 'Angebot erstellen' : 'Auftrag erstellen';
-    $('#f-ref-l').innerHTML = '<b>Externe Bestell-ID</b> ' + (t === '7' ? '(optional)' : '<span style="color:#c00000">* Pflicht bei Auftrag</span>');
+    $('#f-ref-l').innerHTML = '<b>Externe Bestell-ID</b> ' + '<span style="color:#c00000">– bitte eintragen, falls der Kunde eine hat</span>';
   }
   $('#f-type').onchange = fillStatus; fillStatus();
 
@@ -337,7 +337,6 @@
     if (bill) errs.push(...addrErrors(bill, 'Rechnung')); else errs.push('Adresse fehlt.');
     if (ship) errs.push(...addrErrors(ship, 'Lieferung'));
     if (!POS.length) errs.push('Keine Artikel.');
-    if (!isOffer && !$('#f-ref').value.trim()) { errs.push('Externe Bestell-ID fehlt (Pflicht bei Auftrag).'); $('#f-ref').classList.add('bad'); } else $('#f-ref').classList.remove('bad');
     POS.forEach(p => { if (!(p.qty > 0)) errs.push(p.number + ': Menge fehlt'); if (!(p.price > 0)) errs.push(p.number + ': Preis darf nicht 0 sein'); });
     if (errs.length) return msg('✖ Bitte prüfen:\n• ' + errs.join('\n• '), 'err');
     $('#f-go').disabled = true;
