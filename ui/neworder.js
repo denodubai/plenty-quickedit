@@ -25,7 +25,7 @@
   const CNAME = (() => { let dn = null; try { dn = new Intl.DisplayNames(['de'], { type: 'region' }); } catch (e) {} return cc => { try { return dn ? dn.of(cc) : cc; } catch (e) { return cc; } }; })();
 
   const PLENTY_ID = 67841, WAREHOUSE = 102, VAT_COUNTRY = 15;
-  const PRICE_IDS = [34, 22, 64];               // VK PlentyShop → Woocommerce → Manuell Sales
+  const PRICE_IDS = [64, 34, 22];               // Manuell Sales Preis → VK PlentyShop → Woocommerce
   const TPL = { offer: -59, order_confirmation: -61 }; // E-Mail-Vorlagen „Angebot PDF-Anhang“, „Auftragsbestätigung PDF-Anhang“
 
   /* ---------- UI ---------- */
