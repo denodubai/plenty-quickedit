@@ -76,6 +76,9 @@
 #kn #kn-busy .sp{width:36px;height:36px;margin:0 auto;border:4px solid #e6ecef;border-top-color:#2e7d9a;border-radius:50%;animation:knspin .8s linear infinite}
 @keyframes knspin{to{transform:rotate(360deg)}}
 #kn .card.locked{opacity:.45;pointer-events:none;position:relative}
+#kn .card.frozen{opacity:.6;pointer-events:none}
+#kn .sendrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding:10px 12px;background:#fff7e6;border:1px solid #f0c36d;border-radius:6px}
+#kn .sendrow input{flex:1;min-width:280px;font-size:14px;padding:7px 9px}
 #kn .lockhint{background:#fff6c7;border:1px solid #e0b000;color:#5a4300;border-radius:6px;padding:7px 10px;font-weight:600;margin-bottom:8px}
 #kn .done{background:#e8f5ee;border:2px solid #2e9a6b}
 #kn .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
@@ -130,7 +133,7 @@
     <div><label id="f-ref-l"><b>Externe Bestell-ID</b> (Bestellnummer des Kunden)</label><input id="f-ref" placeholder="Bestellnummer des Kunden, falls vorhanden" style="border:2px solid #d68a00;font-weight:600;padding:6px 8px"></div>
    </div>
    <label>Notiz zum Auftrag (optional, intern)</label><textarea id="f-note" rows="2"></textarea>
-   <div class="actions"><button class="ok" id="f-go" style="font-size:15px;padding:10px 22px">Angebot erstellen</button><button class="sec" id="f-reset">Alles leeren</button></div>
+   <div class="actions" id="f-actions"><button class="ok" id="f-go" style="font-size:15px;padding:10px 22px">Angebot erstellen</button><button class="sec" id="f-reset">Alles leeren</button></div>
    <div class="msg" id="f-msg"></div>
   </div>
 
@@ -155,12 +158,13 @@
   $('#f-ship').innerHTML = SHIPS.map(s => `<option value="${s.id}">${esc(s.backendName)}</option>`).join('');
   $('#n-class').innerHTML = Object.entries(CLASSES).map(([id, n]) => `<option value="${id}"${id == 2 ? ' selected' : ''}>${esc(n)}</option>`).join('');
   const ctryOpts = sel => Object.entries(CTRY).map(([id, iso]) => [id, CNAME(iso) + ' (' + iso + ')']).sort((a, b) => a[1].localeCompare(b[1], 'de')).map(([id, n]) => `<option value="${id}"${id == sel ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  let ORDER = null, EDIT = false;
   function fillStatus() {
     const t = $('#f-type').value;
     const ids = t === '7' ? ['2'] : ['3', '5', '5.1', '4'];
     const def = t === '7' ? '2' : '5';
     $('#f-status').innerHTML = ids.map(i => { const s = STATUSES.find(x => String(x.id) === i); const nm = String(s ? s.name : '').replace(/^\s*[\d.]+\s*\|\s*/, ''); return `<option value="${i}"${i === def ? ' selected' : ''}>${i} | ${esc(nm)}</option>`; }).join('');
-    $('#f-go').textContent = t === '7' ? 'Angebot erstellen' : 'Auftrag erstellen';
+    if (!EDIT) $('#f-go').textContent = t === '7' ? 'Angebot erstellen' : 'Auftrag erstellen';
     $('#f-ref-l').innerHTML = '<b style="color:#c00000">Externe Bestell-ID</b>';
   }
   $('#f-type').onchange = fillStatus; fillStatus();
@@ -245,7 +249,17 @@
     if (MODE === 'find') return !!CUST;
     return !!$('#n-mail').value.trim() && !!($('#n-firma').value.trim() || $('#n-nn').value.trim());
   }
+  function applyState() {
+    $('#c-kunde').classList.toggle('frozen', !!ORDER);
+    ['#c-addr', '#c-pos', '#c-fin'].forEach(s => $(s).classList.toggle('frozen', !!ORDER && !EDIT));
+    $('#f-actions').style.display = ORDER && !EDIT ? 'none' : '';
+    $('#f-reset').style.display = ORDER ? 'none' : '';
+    $('#f-type').disabled = !!ORDER;
+    if (ORDER) { $('#c-pos').classList.remove('locked'); $('#c-fin').classList.remove('locked'); $('#p-lock').style.display = 'none'; $('#p-q').disabled = false; $('#f-go').disabled = false; }
+    if (EDIT) $('#f-go').textContent = '💾 Änderungen speichern';
+  }
   function gate() {
+    if (ORDER) return applyState();
     const ok = custReady();
     $('#c-pos').classList.toggle('locked', !ok); $('#c-fin').classList.toggle('locked', !ok);
     $('#p-lock').style.display = ok ? 'none' : '';
@@ -356,6 +370,8 @@
   }
 
   $('#f-go').onclick = async () => {
+    if (EDIT) return saveEdit();
+    if (ORDER) return;
     const isOffer = $('#f-type').value === '7';
     const bill = $('#a-form').style.display === 'none' ? null : readAddr($('#a-bill'));
     let ship = $('#a-same').checked ? null : readAddr($('#a-ship'));
@@ -414,6 +430,8 @@
       if (pz > 0 || pvd > 0) { try { await api('/rest/orders/' + order.id, { method: 'PUT', body: JSON.stringify({ paymentTerms: { paymentAllowedDays: pz || 0, valutaDays: pvd || 0, earlyPaymentDiscount: 0, earlyPaymentDiscountDays: 0 } }) }); } catch (e) {} }
       if ($('#f-note').value.trim()) { try { const me = await api('/rest/users/me'); await api('/rest/comments', { method: 'POST', body: JSON.stringify({ referenceType: 'order', referenceValue: order.id, text: $('#f-note').value.trim(), isVisibleForContact: false, userId: me.id }) }); } catch (e) {} }
       busy(false);
+      ORDER = { id: order.id, isOffer, cust, note: $('#f-note').value.trim() };
+      await mapItems();
       done(order, cust, isOffer);
     } catch (e) { busy(false); msg('✖ ' + e.message, 'err'); }
     $('#f-go').disabled = false;
@@ -423,7 +441,14 @@
   async function findDoc(id, type) { const j = await api('/rest/orders/documents/find?orderId=' + id + '&type=' + type); return (j.entries || []).filter(d => d.type === type).sort((a, b) => b.id - a.id)[0]; }
   async function ensureDoc(id, type) {
     let d = await findDoc(id, type);
-    if (!d) { await api(`/rest/orders/${id}/documents/${type}/generate`, { method: 'POST', body: '{}' }); }
+    const stale = ORDER && ORDER.id === id && ORDER.stale && ORDER.stale[type];
+    if (!d || stale) {
+      const prev = d ? d.id : 0; d = null;
+      await api(`/rest/orders/${id}/documents/${type}/generate`, { method: 'POST', body: '{}' });
+      if (stale) delete ORDER.stale[type];
+      for (let i = 0; i < 30 && !(d && d.id > prev && d.status === 'done'); i++) { await new Promise(r => setTimeout(r, 1000)); d = await findDoc(id, type); }
+      if (d && d.id <= prev) d = null;
+    }
     for (let i = 0; i < 30 && !(d && d.status === 'done'); i++) { await new Promise(r => setTimeout(r, 1000)); d = await findDoc(id, type); }
     if (!d || d.status !== 'done') throw new Error('Dokument wurde nicht fertig erstellt');
     return d;
@@ -439,7 +464,59 @@
     m.onclick = e => { if (e.target === m) m.remove(); };
     m.querySelector('[data-p]').onclick = () => { try { m.querySelector('iframe').contentWindow.print(); } catch (e) { window.open(url, '_blank'); } };
   }
-  function done(order, cust, isOffer) {
+  /* ---------- Bearbeiten nach dem Erstellen ---------- */
+  async function mapItems() {
+    const o = await api('/rest/orders/' + ORDER.id + '?with[]=orderItems.amounts');
+    const its = (o.orderItems || []).filter(i => i.typeId === 1);
+    ORDER.itemIds = its.map(i => i.id);
+    const used = new Set();
+    POS.forEach(p => { const it = its.find(i => !used.has(i.id) && i.itemVariationId === p.vid); if (it) { used.add(it.id); p.oid = it.id; p.aid = (it.amounts[0] || {}).id; } });
+    const sh = (o.orderItems || []).find(i => i.typeId === 6);
+    ORDER.ship = sh ? { id: sh.id, aid: (sh.amounts[0] || {}).id } : null;
+  }
+  async function saveEdit() {
+    const bill = readAddr($('#a-bill'));
+    let ship = $('#a-same').checked ? null : readAddr($('#a-ship'));
+    const shipMail = $('#a-shipmail').value.trim();
+    if (!ship && bill && shipMail && shipMail !== bill.email) ship = Object.assign({}, bill, { email: shipMail });
+    const errs = [...addrErrors(bill, 'Rechnung')];
+    if (ship) errs.push(...addrErrors(ship, 'Lieferung'));
+    if (!POS.length) errs.push('Keine Artikel.');
+    POS.forEach(p => { if (!(p.qty > 0)) errs.push(p.number + ': Menge fehlt'); if (!(p.price > 0)) errs.push(p.number + ': Preis darf nicht 0 sein'); });
+    if (errs.length) return msg('✖ Bitte prüfen:\n• ' + errs.join('\n• '), 'err');
+    const cust = ORDER.cust;
+    $('#f-go').disabled = true;
+    try {
+      busy('Speichere Adressen …');
+      await saveExistingAddress(cust.billId, bill);
+      if (ship) { if (cust.shipId && cust.shipId !== cust.billId) await saveExistingAddress(cust.shipId, ship); else cust.shipId = await createAddress(cust.contactId, ship, 2, cust.email); }
+      else cust.shipId = cust.billId;
+      busy('Speichere ' + (ORDER.isOffer ? 'Angebot' : 'Auftrag') + ' ' + ORDER.id + ' …');
+      const shipProfile = $('#f-ship').value;
+      const props = [{ typeId: 3, value: String($('#f-pay').value) }, { typeId: 2, value: String(shipProfile) }];
+      if ($('#f-ref').value.trim()) props.push({ typeId: 7, value: $('#f-ref').value.trim() });
+      const amt = p => ({ priceOriginalGross: +p.price.toFixed(2), discount: +(p.disc || 0), isPercentage: true });
+      const items = POS.map(p => p.oid
+        ? { id: p.oid, quantity: p.qty, orderItemName: p.name, amounts: [Object.assign({ id: p.aid }, amt(p))] }
+        : { typeId: 1, referrerId: 0, itemVariationId: p.vid, quantity: p.qty, orderItemName: p.name, countryVatId: VAT_COUNTRY, vatField: 0, shippingProfileId: Number(shipProfile), properties: [{ typeId: 1, value: String(WAREHOUSE) }], amounts: [Object.assign({ isSystemCurrency: true, currency: 'EUR', exchangeRate: 1 }, amt(p))] });
+      const sc = +num($('#p-ship').value).toFixed(2);
+      if (ORDER.ship) items.push({ id: ORDER.ship.id, quantity: 1, amounts: [{ id: ORDER.ship.aid, priceOriginalGross: sc }] });
+      else items.push({ typeId: 6, referrerId: 0, itemVariationId: 0, quantity: 1, orderItemName: 'Versandkosten', countryVatId: VAT_COUNTRY, vatField: 0, amounts: [{ isSystemCurrency: true, currency: 'EUR', exchangeRate: 1, priceOriginalGross: sc }] });
+      await api('/rest/orders/' + ORDER.id, { method: 'PUT', body: JSON.stringify({ statusId: Number($('#f-status').value), properties: props, addressRelations: [{ typeId: 1, addressId: cust.billId }, { typeId: 2, addressId: cust.shipId || cust.billId }], orderItems: items }) });
+      const keep = new Set(POS.map(p => p.oid).filter(Boolean));
+      for (const id of ORDER.itemIds || []) if (!keep.has(id)) await api(`/rest/orders/${ORDER.id}/items/${id}`, { method: 'DELETE' });
+      const note = $('#f-note').value.trim();
+      if (note && note !== ORDER.note) { try { const me = await api('/rest/users/me'); await api('/rest/comments', { method: 'POST', body: JSON.stringify({ referenceType: 'order', referenceValue: ORDER.id, text: note, isVisibleForContact: false, userId: me.id }) }); ORDER.note = note; } catch (e) {} }
+      await mapItems();
+      ORDER.stale = { offer: true, order_confirmation: true, invoice: true };
+      busy(false); EDIT = false; msg('');
+      done({ id: ORDER.id }, cust, ORDER.isOffer, '✔ Änderungen gespeichert – PDF wird beim nächsten Anzeigen/Senden neu erstellt.');
+    } catch (e) { busy(false); msg('✖ ' + esc(e.message), 'err'); }
+    $('#f-go').disabled = false;
+  }
+
+  function done(order, cust, isOffer, info) {
+    applyState();
     const dtype = isOffer ? 'offer' : 'order_confirmation';
     const dname = isOffer ? 'Angebot' : 'Auftragsbestätigung';
     const box = $('#c-done'); box.style.display = '';
@@ -450,24 +527,39 @@
       ${cust.linkWarn ? `<div class="err" style="margin-top:6px">${esc(cust.linkWarn)}</div>` : ''}
       <div class="actions">
         <button id="d-pdf">📄 ${dname} anzeigen</button>
-        <button class="warn" id="d-mail">✉ ${dname} per E-Mail senden</button>
         ${isOffer ? '' : '<button class="sec" id="d-inv">🧾 Rechnung anzeigen</button>'}
+        <button class="sec" id="d-edit">✎ Bearbeiten</button>
         <a class="btnl" href="/plenty/terra/order/order-ui/${order.id}" target="_blank" rel="noopener" style="padding:7px 13px;border-radius:5px;background:#173f52;color:#fff;text-decoration:none;font-weight:600">↗ ${isOffer ? 'Angebot' : 'Auftrag'} ${order.id} in Plenty öffnen</a>
         <button class="sec" id="d-new">＋ Neuer Vorgang</button>
-      </div><div class="msg" id="d-msg"></div>`;
+      </div>
+      <div class="sendrow"><label for="d-to" style="margin:0;font-weight:700;color:#1d2a33">✉ ${dname} per E-Mail senden an:</label><input id="d-to" type="text" placeholder="E-Mail-Adresse(n), mehrere mit Komma"><button class="warn" id="d-mail">Senden</button></div>
+      <div class="msg" id="d-msg">${info ? '<span class="good">' + esc(info) + '</span>' : ''}</div>`;
     box.scrollIntoView({ behavior: 'smooth' });
     const dm = (t, c) => box.querySelector('#d-msg').innerHTML = `<span class="${c || ''}">${t}</span>`;
     box.querySelector('#d-pdf').onclick = async () => { try { busy(dname + ' wird erstellt …'); const d = await ensureDoc(order.id, dtype); busy(false); await showPdf(d, dname + ' ' + order.id); } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); } };
     if (box.querySelector('#d-inv')) box.querySelector('#d-inv').onclick = async () => { try { busy('Rechnung wird erstellt …'); const d = await ensureDoc(order.id, 'invoice'); busy(false); await showPdf(d, 'Rechnung ' + order.id); } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); } };
+    const toInp = box.querySelector('#d-to');
+    toInp.value = cust.email || '';
+    api(`/rest/mail_templates/email_service/loadPreview/${TPL[dtype]}?accountType=webstore&loadAttachments=false&contacts=&orders=${order.id}&emails=&lang=de&receiver=0`)
+      .then(pv => { const t = (pv.to || []).map(x => x.email || x.address).filter(Boolean).join(', '); if (t && !toInp.dataset.touched) toInp.value = t; }).catch(() => {});
+    toInp.oninput = () => { toInp.dataset.touched = '1'; toInp.classList.remove('bad'); };
+    box.querySelector('#d-edit').onclick = () => { EDIT = true; applyState(); box.style.display = 'none'; msg('✎ Bearbeitungsmodus – Änderungen vornehmen und unten „Änderungen speichern“ klicken.', 'good'); $('#c-pos').scrollIntoView({ behavior: 'smooth' }); };
     box.querySelector('#d-mail').onclick = async () => {
-      let to = cust.email || '';
+      const list = toInp.value.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+      if (!list.length || list.some(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))) { toInp.classList.add('bad'); return dm('✖ Bitte gültige E-Mail-Adresse eintragen.', 'err'); }
+      const to = list.join(', ');
       try {
         busy(dname + ' wird erstellt …'); await ensureDoc(order.id, dtype);
-        try { const pv = await api(`/rest/mail_templates/email_service/loadPreview/${TPL[dtype]}?accountType=webstore&loadAttachments=true&contacts=&orders=${order.id}&emails=&lang=de&receiver=0`); to = (pv.to || []).map(x => x.email || x.address).filter(Boolean).join(', ') || to; } catch (e) {}
-        busy(false);
-        if (!confirm(`${dname} ${order.id} jetzt per E-Mail senden an:\n${to || '(keine E-Mail hinterlegt)'} ?`)) return;
+        busy('E-Mail wird vorbereitet …', to);
+        const pv = await api(`/rest/mail_templates/email_service/loadPreview/${TPL[dtype]}?accountType=webstore&loadAttachments=true&contacts=&orders=${order.id}&emails=&lang=de&receiver=0`);
+        const accs = arr(await api('/rest/mail_templates/email_service/accounts?accountType=webstore'));
+        const account = accs.find(x => x.id === pv.clientId) || accs[0];
+        if (!account) throw new Error('Kein E-Mail-Konto gefunden');
+        if (!(pv.attachments || []).length) throw new Error('PDF-Anhang fehlt');
+        const old = pv.to || [];
+        const rcpt = list.map(e => { const o = old.find(x => (x.email || x.address || '').toLowerCase() === e.toLowerCase()); return { email: e, address: e, name: o ? o.name || '' : '' }; });
         busy('E-Mail wird gesendet …', to);
-        const r = await api('/rest/mail_templates/email_service/sendEmail/' + TPL[dtype], { method: 'POST', body: JSON.stringify({ contacts: [], orders: [order.id], emails: [], lang: 'de', receiver: 0, plentyId: PLENTY_ID }) });
+        const r = await api('/rest/mail_templates/email_service/sendPreview', { method: 'POST', body: JSON.stringify({ account, to: rcpt, cc: pv.cc || [], bcc: pv.bcc || [], replyTo: pv.replyTo || [], subject: pv.subject, body: pv.body, attachments: pv.attachments, orders: [order.id], templateId: TPL[dtype] }) });
         busy(false);
         if (r && (r.success === 1 || r.success === true)) dm('✔ E-Mail mit PDF gesendet an ' + esc(to), 'good');
         else dm('✖ ' + esc((r && r.message) || 'E-Mail konnte nicht gesendet werden'), 'err');
@@ -476,6 +568,7 @@
     box.querySelector('#d-new').onclick = () => reset();
   }
   function reset() {
+    ORDER = null; EDIT = false; fillStatus(); applyState();
     CUST = null; POS = []; renderPos();
     ['#k-q', '#n-firma', '#n-vat', '#n-vn', '#n-nn', '#n-mail', '#n-tel', '#f-ref', '#f-note'].forEach(s => $(s).value = ''); $('#n-ziel').value = '14'; $('#n-valuta').value = '14';
     $('#p-ship').value = '0'; $('#k-sel').innerHTML = ''; $('#k-hits').style.display = 'none';
