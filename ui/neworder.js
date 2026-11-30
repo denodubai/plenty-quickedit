@@ -118,9 +118,11 @@
   <div class="card full" id="c-pos">
    <h2><span class="n">3</span>Artikel</h2><div class="lockhint" id="p-lock">Erst oben einen Kunden auswählen oder neu anlegen.</div>
    <div style="position:relative;max-width:620px"><input id="p-q" placeholder="Artikel suchen: Artikelnummer, Name, EAN …"><div class="hits" id="p-hits" style="display:none;position:absolute;left:0;right:0;background:#fff;z-index:5"></div></div>
-   <table style="margin-top:10px"><thead><tr><th>Nr.</th><th>Artikel</th><th class="r" style="width:80px">Menge</th><th class="r" style="width:110px">Einzelpreis brutto</th><th class="r" style="width:80px">Rabatt %</th><th class="r" style="width:110px">Summe</th><th style="width:30px"></th></tr></thead><tbody id="p-body"></tbody>
-   <tfoot><tr><td colspan="5" class="r">Versandkosten brutto</td><td class="r"><input id="p-ship" value="0" style="width:90px;text-align:right"></td><td></td></tr>
-   <tr class="tot"><td colspan="5" class="r">Gesamt brutto</td><td class="r" id="p-total">0,00 €</td><td></td></tr></tfoot></table>
+   <table style="margin-top:10px"><thead><tr><th>Nr.</th><th>Artikel</th><th class="r" style="width:80px">Menge</th><th class="r" style="width:110px">Einzelpreis netto</th><th class="r" style="width:110px">Einzelpreis brutto</th><th class="r" style="width:80px">Rabatt %</th><th class="r" style="width:110px">Summe</th><th style="width:30px"></th></tr></thead><tbody id="p-body"></tbody>
+   <tfoot><tr><td colspan="4" class="r">Versandkosten netto / brutto</td><td class="r"><input id="p-shipn" value="0,00" style="width:90px;text-align:right"></td><td></td><td class="r"><input id="p-ship" value="0" style="width:90px;text-align:right"></td><td></td></tr>
+   <tr class="tot"><td colspan="6" class="r">Gesamt netto</td><td class="r" id="p-totaln">0,00 €</td><td></td></tr>
+   <tr class="tot"><td colspan="6" class="r">MwSt. 19 %</td><td class="r" id="p-totalv">0,00 €</td><td></td></tr>
+   <tr class="tot"><td colspan="6" class="r">Gesamt brutto</td><td class="r" id="p-total">0,00 €</td><td></td></tr></tfoot></table>
   </div>
 
   <div class="card full" id="c-fin">
@@ -303,21 +305,29 @@
     renderPos(); gate();
   }
   function renderPos() {
-    $('#p-body').innerHTML = POS.map((p, i) => `<tr data-i="${i}"><td><b>${esc(p.number)}</b></td><td><input data-f="name" value="${esc(p.name)}"></td><td class="r"><input data-f="qty" value="${p.qty}" style="text-align:right"></td><td class="r"><input data-f="price" value="${p.price.toFixed(2).replace('.', ',')}" style="text-align:right"></td><td class="r"><input data-f="disc" value="${String(p.disc).replace('.', ',')}" style="text-align:right"></td><td class="r" data-sum>${eur(line(p))}</td><td><button class="sec" data-del title="Entfernen" style="padding:3px 8px">✕</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Noch keine Artikel – oben suchen und anklicken.</td></tr>';
+    $('#p-body').innerHTML = POS.map((p, i) => `<tr data-i="${i}"><td><b>${esc(p.number)}</b></td><td><input data-f="name" value="${esc(p.name)}"></td><td class="r"><input data-f="qty" value="${p.qty}" style="text-align:right"></td><td class="r"><input data-f="net" value="${fmt(p.price / VAT)}" style="text-align:right"></td><td class="r"><input data-f="price" value="${fmt(p.price)}" style="text-align:right"></td><td class="r"><input data-f="disc" value="${String(p.disc).replace('.', ',')}" style="text-align:right"></td><td class="r" data-sum>${eur(line(p))}</td><td><button class="sec" data-del title="Entfernen" style="padding:3px 8px">✕</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">Noch keine Artikel – oben suchen und anklicken.</td></tr>';
     $('#p-body').querySelectorAll('tr[data-i]').forEach(tr => {
       const p = POS[+tr.dataset.i];
       tr.querySelectorAll('input[data-f]').forEach(inp => inp.oninput = () => {
-        const f = inp.dataset.f; p[f] = f === 'name' ? inp.value : Math.max(0, num(inp.value));
-        inp.classList.toggle('bad', (f === 'qty' && !(p.qty > 0)) || (f === 'price' && !(p.price > 0)));
+        const f = inp.dataset.f;
+        if (f === 'net') { p.price = Math.round(Math.max(0, num(inp.value)) * VAT * 100) / 100; tr.querySelector('[data-f=price]').value = fmt(p.price); }
+        else { p[f] = f === 'name' ? inp.value : Math.max(0, num(inp.value)); if (f === 'price') tr.querySelector('[data-f=net]').value = fmt(p.price / VAT); }
+        tr.querySelectorAll('[data-f=net],[data-f=price]').forEach(x => x.classList.toggle('bad', !(p.price > 0)));
+        inp.classList.toggle('bad', (f === 'qty' && !(p.qty > 0)) || ((f === 'price' || f === 'net') && !(p.price > 0)));
         tr.querySelector('[data-sum]').textContent = eur(line(p)); total();
       });
       tr.querySelector('[data-del]').onclick = () => { POS.splice(+tr.dataset.i, 1); renderPos(); };
     });
     total();
   }
+  const VAT = 1.19, fmt = n => (Math.round(n * 100) / 100).toFixed(2).replace('.', ',');
   const line = p => p.qty * p.price * (1 - (p.disc || 0) / 100);
-  function total() { $('#p-total').textContent = eur(POS.reduce((s, p) => s + line(p), 0) + num($('#p-ship').value)); }
-  $('#p-ship').oninput = total;
+  function total() {
+    const g = POS.reduce((s, p) => s + line(p), 0) + num($('#p-ship').value), n = g / VAT;
+    $('#p-total').textContent = eur(g); $('#p-totaln').textContent = eur(n); $('#p-totalv').textContent = eur(g - n);
+  }
+  $('#p-ship').oninput = () => { $('#p-shipn').value = fmt(num($('#p-ship').value) / VAT); total(); };
+  $('#p-shipn').oninput = () => { $('#p-ship').value = fmt(Math.round(num($('#p-shipn').value) * VAT * 100) / 100); total(); };
   renderPos(); gate();
 
   /* ---------- Busy ---------- */
@@ -571,7 +581,7 @@
     ORDER = null; EDIT = false; fillStatus(); applyState();
     CUST = null; POS = []; renderPos();
     ['#k-q', '#n-firma', '#n-vat', '#n-vn', '#n-nn', '#n-mail', '#n-tel', '#f-ref', '#f-note'].forEach(s => $(s).value = ''); $('#n-ziel').value = '14'; $('#n-valuta').value = '14';
-    $('#p-ship').value = '0'; $('#k-sel').innerHTML = ''; $('#k-hits').style.display = 'none';
+    $('#p-ship').value = '0'; $('#p-shipn').value = '0,00'; $('#k-sel').innerHTML = ''; $('#k-hits').style.display = 'none';
     $('#a-form').style.display = MODE === 'new' ? '' : 'none'; $('#a-hint').style.display = MODE === 'new' ? 'none' : '';
     if (MODE === 'new') addrForm($('#a-bill'), { countryId: 1 });
     $('#a-same').checked = true; $('#a-shipwrap').style.display = 'none'; $('#a-ship').innerHTML = ''; $('#a-shipmail').value = ''; $('#a-shipmailwrap').style.display = '';
