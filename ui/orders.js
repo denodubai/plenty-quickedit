@@ -97,7 +97,14 @@
 #ko .note{background:#fff6b3;border-left:4px solid #e0b000;padding:4px 7px;margin-top:4px;font-size:12px;white-space:normal;max-width:420px;border-radius:3px}
 #ko .note.int{background:#e8f1ff;border-left-color:#2e7d9a}
 #ko .chips button.notechip{background:#b38600}#ko .chips button.notechip.on{background:#e0b000;color:#000}
-#ko #ko-busy{background:#ffe08a;color:#3a2a00;font-weight:700;padding:7px 14px;font-size:14px}
+#ko #ko-busy{position:fixed;inset:0;background:rgba(6,38,51,.55);z-index:20;display:flex;align-items:center;justify-content:center}
+#ko #ko-busy .bx{background:#fff;border-radius:12px;padding:28px 44px;min-width:380px;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#ko #ko-busy .t1{font-size:20px;font-weight:700;margin-top:12px}
+#ko #ko-busy .t2{font-size:44px;font-weight:800;color:#2e7d9a;margin:8px 0}
+#ko #ko-busy .t3{color:#888;margin-top:10px}
+#ko #ko-busy .pb{height:12px;background:#e6ecef;border-radius:6px;overflow:hidden}#ko #ko-busy .pb i{display:block;height:100%;width:0;background:#2e9a6b;transition:width .2s}
+#ko #ko-busy .sp{width:38px;height:38px;margin:0 auto;border:4px solid #e6ecef;border-top-color:#2e7d9a;border-radius:50%;animation:kospin 0.8s linear infinite}
+@keyframes kospin{to{transform:rotate(360deg)}}
 #ko .red{color:#c00000!important;font-weight:700}
 #ko .it.ab{color:#b05a00;font-weight:600}
 #ko select.shp{padding:3px 4px;border:1px solid #b9c4ca;border-radius:4px;font:inherit;background:#fff}
@@ -469,9 +476,16 @@
     BUSY = on;
     root.querySelectorAll('header button').forEach(b => { if (on) { b.dataset.wasDis = b.disabled ? '1' : ''; b.disabled = true; } else { b.disabled = b.dataset.wasDis === '1'; } });
     if (!on) count();
-    let bar = $('#ko-busy');
-    if (on) { if (!bar) { bar = document.createElement('div'); bar.id = 'ko-busy'; $('#ko').insertBefore(bar, $('#ko-wrap')); } bar.textContent = txt || 'Bitte warten …'; }
-    else if (bar) bar.remove();
+    let ov = $('#ko-busy');
+    if (on) {
+      if (!ov) { ov = document.createElement('div'); ov.id = 'ko-busy'; ov.innerHTML = '<div class="bx"><div class="sp"></div><div class="t1"></div><div class="t2"></div><div class="pb"><i></i></div><div class="t3">Bitte warten – nicht neu laden</div></div>'; $('#ko').appendChild(ov); }
+      busyText(txt || 'Bitte warten …', '', 0);
+    } else if (ov) ov.remove();
+  }
+  function busyText(t1, t2, pct) {
+    const ov = $('#ko-busy'); if (!ov) return;
+    ov.querySelector('.t1').textContent = t1; ov.querySelector('.t2').textContent = t2 || '';
+    ov.querySelector('.pb i').style.width = Math.round((pct || 0) * 100) + '%';
   }
   window.addEventListener('beforeunload', e => { if (BUSY) { e.preventDefault(); e.returnValue = ''; } });
   async function move(ids, to, undoable = true) {
@@ -479,14 +493,14 @@
     const name = (BLOCKS.find(b => b.id == to) || {}).name || to;
     const todo = ids.map(id => ORDERS.find(x => x.id == id)).filter(o => o && o.statusId != to);
     const prev = []; let ok = 0, done = 0; const errs = [];
-    setBusy(true, `⏳ Verschiebe ${todo.length} Aufträge nach „${name}“ … bitte nicht neu laden`);
+    setBusy(true, `Verschiebe nach „${name}“`); busyText(`Verschiebe nach „${name}“`, `0 / ${todo.length}`, 0);
     let i = 0;
     const worker = async () => {
       while (i < todo.length) {
         const o = todo[i++]; const from = o.statusId;
         try { await api('/rest/orders/' + o.id, { method: 'PUT', body: JSON.stringify({ statusId: to }) }); prev.push({ id: o.id, from }); o.statusId = to; ok++; }
         catch (e) { errs.push(o.id + ': ' + e.message); }
-        done++; const bar = $('#ko-busy'); if (bar) bar.textContent = `⏳ Verschiebe nach „${name}“: ${done}/${todo.length} … bitte nicht neu laden`;
+        done++; busyText(`Verschiebe nach „${name}“`, `${done} / ${todo.length}`, done / todo.length);
       }
     };
     await Promise.all(Array.from({ length: 4 }, worker));
@@ -504,8 +518,8 @@
     if (BUSY) return;
     if (!LAST) return stat('Nichts rückgängig zu machen.');
     const l = LAST; LAST = null; let ok = 0;
-    setBusy(true, `⏳ Schiebe ${l.length} Aufträge zurück … bitte nicht neu laden`);
-    for (const p of l) { try { await api('/rest/orders/' + p.id, { method: 'PUT', body: JSON.stringify({ statusId: p.from }) }); const o = ORDERS.find(x => x.id == p.id); if (o) o.statusId = p.from; ok++; } catch (e) {} }
+    setBusy(true, 'Schiebe zurück'); let dn = 0;
+    for (const p of l) { busyText('Schiebe zurück', `${++dn} / ${l.length}`, dn / l.length); try { await api('/rest/orders/' + p.id, { method: 'PUT', body: JSON.stringify({ statusId: p.from }) }); const o = ORDERS.find(x => x.id == p.id); if (o) o.statusId = p.from; ok++; } catch (e) {} }
     setBusy(false); buildChips(); render(); stat(`↶ ${ok} Auftrag/Aufträge zurückgeschoben`);
   };
   $('#ko-none').onclick = () => { SEL.clear(); render(); };
