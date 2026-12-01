@@ -469,7 +469,9 @@
     let d = await findDoc(id, type);
     const stale = ORDER && ORDER.id === id && ORDER.stale && ORDER.stale[type];
     if (!d || stale) {
-      const prev = d ? d.id : 0; d = null;
+      const prev = d ? d.id : 0;
+      if (d && stale) { try { await api(`/rest/orders/${id}/documents/${d.id}/archive`, { method: 'POST', body: '{}' }); } catch (e) {} }
+      d = null;
       await api(`/rest/orders/${id}/documents/${type}/generate`, { method: 'POST', body: '{}' });
       if (stale) delete ORDER.stale[type];
       for (let i = 0; i < 30 && !(d && d.id > prev && d.status === 'done'); i++) { await new Promise(r => setTimeout(r, 1000)); d = await findDoc(id, type); }
@@ -479,15 +481,26 @@
     if (!d || d.status !== 'done') throw new Error('Dokument wurde nicht fertig erstellt');
     return d;
   }
-  async function showPdf(d, title) {
+  // altes Dokument archivieren und neu erstellen (wie in der Plenty-Auftragsmaske)
+  async function regenDoc(id, type) {
+    if (ORDER && ORDER.id === id) { ORDER.stale = ORDER.stale || {}; ORDER.stale[type] = true; }
+    return ensureDoc(id, type);
+  }
+  async function showPdf(d, title, regen) {
     const r = await fetch('/rest/documents/' + d.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
     if (!r.ok) throw new Error('Download ' + r.status);
     const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: 'application/pdf' }));
     const m = document.createElement('div'); m.className = 'modal';
-    m.innerHTML = `<div class="box"><div class="ph"><h3 style="margin:0">${esc(title)}</h3><span class="muted">${esc(d.numberWithPrefix || '')}</span><span style="margin-left:auto;display:flex;gap:8px"><button data-p>🖨 Drucken</button><a class="btnl" href="${url}" download="${esc(title)}.pdf" style="padding:7px 13px;border-radius:5px;background:#45606d;color:#fff;text-decoration:none">⬇ Download</a><button class="sec" data-x>✕ Schließen</button></span></div><iframe src="${url}"></iframe></div>`;
+    m.innerHTML = `<div class="box"><div class="ph"><h3 style="margin:0">${esc(title)}</h3><span class="muted">${esc(d.numberWithPrefix || '')}</span><span style="margin-left:auto;display:flex;gap:8px">${regen ? '<button class="warn" data-r title="Aktuelles PDF archivieren und mit den aktuellen Auftragsdaten neu erstellen">🗂 Archivieren &amp; neu erstellen</button>' : ''}<button data-p>🖨 Drucken</button><a class="btnl" href="${url}" download="${esc(title)}.pdf" style="padding:7px 13px;border-radius:5px;background:#45606d;color:#fff;text-decoration:none">⬇ Download</a><button class="sec" data-x>✕ Schließen</button></span></div><iframe src="${url}"></iframe></div>`;
     $('#kn').appendChild(m);
     m.querySelector('[data-x]').onclick = () => m.remove();
     m.onclick = e => { if (e.target === m) m.remove(); };
+    if (regen) m.querySelector('[data-r]').onclick = async () => {
+      if (!confirm('Aktuelles PDF ' + (d.numberWithPrefix || '') + ' archivieren und neu erstellen?')) return;
+      m.remove(); URL.revokeObjectURL(url);
+      try { busy('PDF wird archiviert und neu erstellt …'); const nd = await regen(); busy(false); await showPdf(nd, title, regen); }
+      catch (e) { busy(false); alert('Fehler: ' + e.message); }
+    };
     m.querySelector('[data-p]').onclick = () => { try { m.querySelector('iframe').contentWindow.print(); } catch (e) { window.open(url, '_blank'); } };
   }
   /* ---------- Bearbeiten nach dem Erstellen ---------- */
@@ -564,7 +577,7 @@
       <div class="msg" id="d-msg">${info ? '<span class="good">' + esc(info) + '</span>' : ''}</div>`;
     box.scrollIntoView({ behavior: 'smooth' });
     const dm = (t, c) => box.querySelector('#d-msg').innerHTML = `<span class="${c || ''}">${t}</span>`;
-    box.querySelector('#d-pdf').onclick = async () => { try { busy(dname + ' wird erstellt …'); const d = await ensureDoc(order.id, dtype); busy(false); await showPdf(d, dname + ' ' + order.id); } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); } };
+    box.querySelector('#d-pdf').onclick = async () => { try { busy(dname + ' wird erstellt …'); const d = await ensureDoc(order.id, dtype); busy(false); await showPdf(d, dname + ' ' + order.id, () => regenDoc(order.id, dtype)); } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); } };
     if (box.querySelector('#d-inv')) box.querySelector('#d-inv').onclick = async () => { try { busy('Rechnung wird erstellt …'); const d = await ensureDoc(order.id, 'invoice'); busy(false); await showPdf(d, 'Rechnung ' + order.id); } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); } };
     if (!isOffer) {
       const stName = id => { const x = STATUSES.find(y => String(y.id) === String(id)); return id + ' | ' + String(x ? x.name : '').replace(/^\s*[\d.]+\s*\|\s*/, ''); };
