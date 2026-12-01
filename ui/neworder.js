@@ -316,8 +316,8 @@
   async function addPos(v) {
     let name = v.name;
     if (!name) { try { const it = await api('/rest/items/' + v.itemId); name = ((it.texts || []).find(t => t.lang === 'de') || {}).name1 || ''; } catch (e) {} }
-    const ex = POS.find(p => p.vid === v.id);
-    if (ex) ex.qty++; else POS.push({ vid: v.id, itemId: v.itemId, number: v.number, name: name || v.number, qty: 1, price: priceOf(v), disc: 0 });
+    // gleicher Artikel = eigene Position (z. B. Staffelpreise 10 / 20 Stück im Angebot)
+    POS.push({ vid: v.id, itemId: v.itemId, number: v.number, name: name || v.number, qty: 1, price: priceOf(v), disc: 0 });
     renderPos(); gate();
   }
   function renderPos() {
