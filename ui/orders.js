@@ -129,7 +129,7 @@
   <span style="margin-left:auto;display:flex;gap:6px">
    <button class="sec" id="ko-none">Auswahl leeren</button>
    <button class="sec" id="ko-undo">↶ Rückgängig</button>
-   <button class="sec" id="ko-reload">⟳ Neu laden</button>
+   <button class="sec" id="ko-reload" title="Zwischenspeicher leeren und alles neu laden">⟳ Neu laden</button>
   </span>
   <div class="chips" id="ko-chips"></div>
   <div class="chips" id="ko-kan"></div>
@@ -523,7 +523,8 @@
     setBusy(false); buildChips(); render(); stat(`↶ ${ok} Auftrag/Aufträge zurückgeschoben`);
   };
   $('#ko-none').onclick = () => { SEL.clear(); render(); };
-  $('#ko-reload').onclick = () => { if (BUSY) return stat('⏳ Erst warten, bis das Verschieben fertig ist.'); load().catch(e => info('Fehler: ' + e.message)); };
+  // Neu laden = Zwischenspeicher (Versand-/Zahlungsarten, Artikelgruppen, Notizen) leeren und alles frisch holen
+  $('#ko-reload').onclick = () => { if (BUSY) return stat('⏳ Erst warten, bis das Verschieben fertig ist.'); ['koMeta', 'koVG2', 'koNotes'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} }); location.reload(); };
   let tmr; $('#ko-q').oninput = () => { clearTimeout(tmr); tmr = setTimeout(render, 250); };
   load().catch(e => info('Fehler beim Laden: ' + e.message));
 })();
