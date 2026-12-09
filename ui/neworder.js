@@ -138,7 +138,8 @@
     <div><label>Status</label><select id="f-status"></select></div>
     <div><label id="f-ref-l"><b>Externe Bestell-ID</b> (Bestellnummer des Kunden)</label><input id="f-ref" placeholder="Bestellnummer des Kunden, falls vorhanden" style="border:2px solid #d68a00;font-weight:600;padding:6px 8px"></div>
    </div>
-   <label>Notiz zum Auftrag (optional, intern)</label><textarea id="f-note" rows="2"></textarea>
+   <label style="font-weight:700;color:#173f52">Freitext auf den Dokumenten (Angebot, Auftragsbestätigung, Lieferschein, Rechnung)</label><textarea id="f-doctext" rows="3" placeholder="z. B. Sondermaß 155 x 100 cm · Lieferung an Tor 3 · Ihre Ansprechpartnerin Frau Müller"></textarea>
+   <label>Notiz zum Auftrag (optional, intern – erscheint nicht auf Dokumenten)</label><textarea id="f-note" rows="2"></textarea>
    <div class="actions" id="f-actions"><button class="ok" id="f-go" style="font-size:15px;padding:10px 22px">Angebot erstellen</button><button class="sec" id="f-reset">Alles leeren</button></div>
    <div class="msg" id="f-msg"></div>
   </div>
@@ -456,7 +457,9 @@
       if (!isPre() && (pz > 0 || pvd > 0)) { try { await api('/rest/orders/' + order.id, { method: 'PUT', body: JSON.stringify({ paymentTerms: { paymentAllowedDays: pz || 0, valutaDays: pvd || 0, earlyPaymentDiscount: 0, earlyPaymentDiscountDays: 0 } }) }); } catch (e) {} }
       if ($('#f-note').value.trim()) { try { const me = await api('/rest/users/me'); await api('/rest/comments', { method: 'POST', body: JSON.stringify({ referenceType: 'order', referenceValue: order.id, text: $('#f-note').value.trim(), isVisibleForContact: false, userId: me.id }) }); } catch (e) {} }
       busy(false);
-      ORDER = { id: order.id, isOffer, cust, note: $('#f-note').value.trim(), status: $('#f-status').value, pre: isPre() };
+      const docText = $('#f-doctext').value.trim();
+      if (docText) await saveDocText(order.id, docText);
+      ORDER = { id: order.id, isOffer, cust, note: $('#f-note').value.trim(), docText, status: $('#f-status').value, pre: isPre() };
       await mapItems();
       done(order, cust, isOffer);
     } catch (e) { busy(false); msg('✖ ' + e.message, 'err'); }
@@ -465,6 +468,13 @@
 
   /* ---------- Ergebnis: PDF + E-Mail ---------- */
   async function findDoc(id, type) { const j = await api('/rest/orders/documents/find?orderId=' + id + '&type=' + type); return (j.entries || []).filter(d => d.type === type).sort((a, b) => b.id - a.id)[0]; }
+  // Freitext für Dokumente: als Auftrags-Kommentar „Dokumenttext: …“ gespeichert, damit auch Lieferschein/Rechnung
+  // (Reiter Aufträge, R/L) ihn später mitgeben; beim Erzeugen als Dokument-Kommentar übergeben.
+  const DOCTAG = 'Dokumenttext: ';
+  async function saveDocText(id, text) {
+    try { const me = await api('/rest/users/me'); await api('/rest/comments', { method: 'POST', body: JSON.stringify({ referenceType: 'order', referenceValue: id, text: DOCTAG + text, isVisibleForContact: false, userId: me.id }) }); } catch (e) {}
+  }
+  const docBody = id => JSON.stringify(ORDER && ORDER.id === id && ORDER.docText ? { comment: ORDER.docText } : {});
   async function ensureDoc(id, type) {
     let d = await findDoc(id, type);
     const stale = ORDER && ORDER.id === id && ORDER.stale && ORDER.stale[type];
@@ -472,7 +482,7 @@
       const prev = d ? d.id : 0;
       if (d && stale) { try { await api(`/rest/orders/${id}/documents/${d.id}/archive`, { method: 'POST', body: '{}' }); } catch (e) {} }
       d = null;
-      await api(`/rest/orders/${id}/documents/${type}/generate`, { method: 'POST', body: '{}' });
+      await api(`/rest/orders/${id}/documents/${type}/generate`, { method: 'POST', body: docBody(id) });
       if (stale) delete ORDER.stale[type];
       for (let i = 0; i < 30 && !(d && d.id > prev && d.status === 'done'); i++) { await new Promise(r => setTimeout(r, 1000)); d = await findDoc(id, type); }
       if (d && d.id <= prev) d = null;
@@ -545,6 +555,8 @@
       ORDER.status = $('#f-status').value; ORDER.pre = isPre();
       const keep = new Set(POS.map(p => p.oid).filter(Boolean));
       for (const id of ORDER.itemIds || []) if (!keep.has(id)) await api(`/rest/orders/${ORDER.id}/items/${id}`, { method: 'DELETE' });
+      const dt = $('#f-doctext').value.trim();
+      if (dt !== (ORDER.docText || '')) { await saveDocText(ORDER.id, dt || '(leer)'); ORDER.docText = dt; }
       const note = $('#f-note').value.trim();
       if (note && note !== ORDER.note) { try { const me = await api('/rest/users/me'); await api('/rest/comments', { method: 'POST', body: JSON.stringify({ referenceType: 'order', referenceValue: ORDER.id, text: note, isVisibleForContact: false, userId: me.id }) }); ORDER.note = note; } catch (e) {} }
       await mapItems();
@@ -633,7 +645,7 @@
   function reset() {
     ORDER = null; EDIT = false; fillStatus(); payTerms(); applyState();
     CUST = null; POS = []; renderPos();
-    ['#k-q', '#n-firma', '#n-vat', '#n-vn', '#n-nn', '#n-mail', '#n-tel', '#f-ref', '#f-note'].forEach(s => $(s).value = ''); $('#n-ziel').value = '14'; $('#n-valuta').value = '14';
+    ['#k-q', '#n-firma', '#n-vat', '#n-vn', '#n-nn', '#n-mail', '#n-tel', '#f-ref', '#f-note', '#f-doctext'].forEach(s => $(s).value = ''); $('#n-ziel').value = '14'; $('#n-valuta').value = '14';
     $('#p-ship').value = '0'; $('#p-shipn').value = '0,00'; $('#k-sel').innerHTML = ''; $('#k-hits').style.display = 'none';
     $('#a-form').style.display = MODE === 'new' ? '' : 'none'; $('#a-hint').style.display = MODE === 'new' ? 'none' : '';
     if (MODE === 'new') addrForm($('#a-bill'), { countryId: 1 });

@@ -398,7 +398,13 @@
       m = pdfModal(`${label} · Auftrag ${id}`);
       const st = t => m.querySelector('.pst').textContent = t;
       if (!d || d.status === 'pending') {
-        if (!d) { st('wird in Plenty erstellt …'); await api('/rest/orders/' + id + '/documents/' + type + '/generate', { method: 'POST', body: '{}' }); }
+        if (!d) {
+          st('wird in Plenty erstellt …');
+          // Freitext aus „Neuer Auftrag“ (Kommentar „Dokumenttext: …“, der neueste zählt) aufs Dokument
+          let body = {};
+          try { const j = await api('/rest/comments/order/' + id); const dt = (Array.isArray(j) ? j : j.entries || []).filter(c => /^Dokumenttext: /.test(c.text || '')).sort((a, b) => b.id - a.id)[0]; if (dt) { const t = dt.text.replace(/^Dokumenttext: /, '').trim(); if (t && t !== '(leer)') body = { comment: t }; } } catch (e) {}
+          await api('/rest/orders/' + id + '/documents/' + type + '/generate', { method: 'POST', body: JSON.stringify(body) });
+        }
         for (let i = 0; i < 30 && !(d && d.status === 'done'); i++) { await new Promise(r => setTimeout(r, 1000)); d = await findDoc(id, type); st('wird erstellt … ' + (i + 1) + ' s'); }
         if (!d || d.status !== 'done') throw new Error(label + ' wurde nicht fertig erstellt' + (d ? ' (Status ' + d.status + ')' : ''));
       }
