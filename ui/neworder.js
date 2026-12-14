@@ -552,6 +552,39 @@
     } catch (e) { return null; }
   }
 
+
+  // Rechnung per E-Mail: Plenty-Vorlage „Rechnung“ (-60) + bei E-Rechnung die XML als eigener Anhang
+  async function sendInvoiceMail(orderId) {
+    const pv = await api(`/rest/mail_templates/email_service/loadPreview/-60?accountType=webstore&loadAttachments=true&contacts=&orders=${orderId}&emails=&lang=de&receiver=0`);
+    const pdfs = (pv.attachments || []).filter(a => /pdf/i.test(a.contentType || '') || /\.pdf$/i.test(a.name || ''));
+    if (!pdfs.length) throw new Error('Rechnungs-PDF fehlt – erst Rechnung erstellen');
+    const atts = [...pv.attachments];
+    for (const a of pdfs) {
+      const bin = atob(a.body || ''); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const x = await pdfXml(u8.buffer);
+      if (x) { const xb = new TextEncoder().encode(x); let s = ''; for (let i = 0; i < xb.length; i++) s += String.fromCharCode(xb[i]); atts.push({ name: String(a.name || 'Rechnung.pdf').replace(/\.pdf$/i, '.xml'), body: btoa(s), size: xb.length, contentType: 'application/xml' }); }
+    }
+    const isE = atts.length > pv.attachments.length;
+    const def = (pv.to || []).map(x => x.email || x.address).filter(Boolean).join(', ');
+    const inp = prompt(`Rechnung ${isE ? '(E-Rechnung: PDF + XML)' : '(PDF)'} für Auftrag ${orderId} senden an:\n(mehrere Adressen mit Komma)`, def);
+    if (inp === null) return null;
+    const list = inp.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+    if (!list.length || list.some(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))) throw new Error('Ungültige E-Mail-Adresse');
+    const accs = await api('/rest/mail_templates/email_service/accounts?accountType=webstore');
+    const al = Array.isArray(accs) ? accs : (accs.entries || Object.values(accs || {}));
+    const account = al.find(x => x.id === pv.clientId) || al[0];
+    if (!account) throw new Error('Kein E-Mail-Konto gefunden');
+    const old = pv.to || [];
+    const to = list.map(e => { const o = old.find(x => (x.email || x.address || '').toLowerCase() === e.toLowerCase()); return { email: e, address: e, name: o ? o.name || '' : '' }; });
+    const r = await api('/rest/mail_templates/email_service/sendPreview', { method: 'POST', body: JSON.stringify({ account, to, cc: pv.cc || [], bcc: pv.bcc || [], replyTo: pv.replyTo || [], subject: pv.subject, body: pv.body, attachments: atts, orders: [orderId], templateId: -60 }) });
+    if (!(r && (r.success === 1 || r.success === true))) throw new Error((r && r.message) || 'E-Mail konnte nicht gesendet werden');
+    return { to: list.join(', '), isE };
+  }
+  function addSendBtn(container, orderId, setMsg) {
+    const b = document.createElement('button'); b.textContent = '✉ Rechnung senden'; b.style.background = '#d68a00';
+    b.onclick = async () => { b.disabled = true; try { const r = await sendInvoiceMail(orderId); if (r) setMsg('✔ gesendet an ' + r.to + (r.isE ? ' (PDF + XML)' : ' (PDF)'), false); } catch (e) { setMsg('✖ ' + e.message, true); } b.disabled = false; };
+    container.prepend(b);
+  }
   async function showPdf(d, title, regen, xmlD) {
     const xml = isXmlDoc(d);
     const r = await fetch('/rest/documents/' + d.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
@@ -566,6 +599,7 @@
     $('#kn').appendChild(m);
     m.querySelector('[data-x]').onclick = () => m.remove();
     m.onclick = e => { if (e.target === m) m.remove(); };
+    if (d.type === 'invoice' && ORDER) addSendBtn(m.querySelector('[data-x]').parentNode, ORDER.id, (t, bad) => { const e = m.querySelector('.muted'); e.textContent = t; e.style.color = bad ? '#c00000' : '#1f7a4d'; });
     if (regen) m.querySelector('[data-r]').onclick = async () => {
       if (!confirm('Aktuelles PDF ' + (d.numberWithPrefix || '') + ' archivieren und neu erstellen?')) return;
       m.remove(); URL.revokeObjectURL(url);
