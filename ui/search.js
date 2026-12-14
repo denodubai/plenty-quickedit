@@ -1,0 +1,253 @@
+/* Keycoon – Reiter „Auftragssuche“ (v0.7.2, 14.12.2026)
+   Alte und neue Aufträge schnell finden und Rechnung / Lieferschein direkt öffnen und drucken.
+   Suche: Auftrags-Nr., externe Bestell-Nr., Rechnungs-Nr., Kunden-Nr., Name / Firma / E-Mail.
+   Filter: Zeitraum, Kanal, Zahlungsart, Status. */
+(async () => {
+  if (window.__QE) { window.__QE.remove(); }
+  let TOKEN = null; try { TOKEN = localStorage.accessToken; } catch (e) {}
+  if (!TOKEN) { try { TOKEN = window.parent.localStorage.accessToken; } catch (e) {} }
+  if (!TOKEN) { try { TOKEN = window.top.localStorage.accessToken; } catch (e) {} }
+  if (!TOKEN) { alert('Keycoon: Bitte zuerst in Plenty einloggen.'); return; }
+  const H = { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' };
+  const api = async (url, opt = {}) => {
+    const r = await fetch(url, { headers: H, ...opt });
+    const t = await r.text();
+    let j; try { j = t ? JSON.parse(t) : {}; } catch (e) { j = { raw: t }; }
+    if (!r.ok) throw new Error(r.status + ' ' + ((j.error && j.error.message) || j.message || t.slice(0, 200)));
+    return j;
+  };
+  const arr = x => Array.isArray(x) ? x : Array.isArray(x && x.entries) ? x.entries : Object.values(x || {});
+  const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const dec = s => String(s ?? '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  const eur = (n, c) => (Number(n) || 0).toFixed(2).replace('.', ',') + ' ' + (c && c !== 'EUR' ? c : '€');
+  const pad = n => String(n).padStart(2, '0');
+  const isoDay = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const deDate = s => s ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)}` : '';
+
+  const root = document.createElement('div'); window.__QE = root;
+  root.innerHTML = `
+<style>
+#ks{position:fixed;inset:0;z-index:2147483000;background:#f4f6f8;font:13px/1.35 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d2a33;display:flex;flex-direction:column}
+#ks nav.top{display:flex;gap:4px;padding:6px 12px 0;background:#102a36}
+#ks nav.top a{color:#cfe0e8;text-decoration:none;padding:7px 18px;border-radius:6px 6px 0 0;font-weight:600;background:#1b3340}
+#ks nav.top a:hover{background:#24475a;color:#fff}
+#ks nav.top a.on{background:#173f52;color:#fff;box-shadow:inset 0 3px 0 #2e9a6b}
+#ks .bar{background:#173f52;color:#fff;padding:10px 12px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+#ks .bar label{display:block;font-size:11px;color:#a9c3cf;margin-bottom:2px}
+#ks .bar input,#ks .bar select{padding:7px 8px;border:0;border-radius:5px;font:inherit;font-size:14px}
+#ks #s-q{width:380px;font-size:15px}
+#ks button{padding:7px 14px;border:0;border-radius:5px;background:#2e7d9a;color:#fff;cursor:pointer;font:inherit;font-weight:600}
+#ks button.go{background:#2e9a6b;font-size:15px;padding:8px 22px}
+#ks button.sec{background:#45606d}
+#ks .wrap{flex:1;overflow:auto;padding:10px 12px 30px}
+#ks .info{margin:4px 0 8px;font-weight:600;color:#33505e}
+#ks table{border-collapse:collapse;width:100%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);border-radius:6px}
+#ks th{background:#dfe6ea;text-align:left;padding:6px;white-space:nowrap;font-weight:600;position:sticky;top:0;z-index:1}
+#ks td{padding:6px;border-bottom:1px solid #e6ebee;vertical-align:top}
+#ks tr:hover td{background:#f3f9fc}
+#ks td.r{text-align:right;white-space:nowrap}#ks td.nw{white-space:nowrap}
+#ks .sm{color:#5a717c;font-size:12px}
+#ks a.oid{font-weight:700;color:#1d2a33;text-decoration:none;border-bottom:1px dotted #2e7d9a}#ks a.oid:hover{color:#2e7d9a}
+#ks button.doc{padding:4px 10px;margin-right:4px;background:#2e7d9a;font-weight:800}
+#ks button.doc[data-doc=delivery_note]{background:#24475a}
+#ks button.doc.busy{background:#d6a100}#ks button.doc.err{background:#c00000}#ks button.doc.has{background:#2e9a6b}
+#ks .nodoc{display:inline-block;padding:0 8px;color:#aab}
+#ks .chip{display:inline-block;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;background:#e6ecef;color:#24475a}
+#ks .chip.e{background:#5b3fa8;color:#fff}
+#ks .modal{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:10}
+#ks .modal .box{background:#fff;border-radius:8px;width:min(1000px,94vw);height:92vh;display:flex;flex-direction:column;padding:12px 16px}
+#ks .modal .ph{display:flex;align-items:center;gap:12px;margin-bottom:8px}#ks .modal h3{margin:0}
+#ks .modal .pst{color:#666;font-weight:600}
+#ks .modal iframe{flex:1;border:1px solid #d5dde1;border-radius:4px;width:100%}
+#ks a.btnl{padding:7px 12px;border-radius:5px;background:#45606d;color:#fff;text-decoration:none;font-weight:600}
+#ks .empty{padding:20px;color:#6a7f89;text-align:center;background:#fff;border-radius:6px}
+#ks .err{color:#c00000}
+</style>
+<div id="ks">
+ <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a href="index.html?tab=o">Offene Aufträge</a><a class="on" href="index.html?tab=s">Auftragssuche</a><a href="index.html?tab=n">Neuer Auftrag</a></nav>
+ <div class="bar">
+  <div><label>Suche (Auftrags-Nr., Bestell-Nr., Rechnungs-Nr., Kunden-Nr., Name, Firma, E-Mail)</label><input id="s-q" placeholder="leer = alle Aufträge im Zeitraum"></div>
+  <div><label>Zeitraum</label><select id="s-time"><option value="0">Heute</option><option value="7">7 Tage</option><option value="30" selected>30 Tage</option><option value="90">90 Tage</option><option value="365">1 Jahr</option><option value="-1">Alle</option></select></div>
+  <div><label>Kanal</label><select id="s-ch"><option value="">Alle</option></select></div>
+  <div><label>Zahlungsart</label><select id="s-pay"><option value="">Alle</option></select></div>
+  <div><label>Status</label><select id="s-st"><option value="">Alle</option></select></div>
+  <button class="go" id="s-go">🔍 Suchen</button><button class="sec" id="s-clr">Leeren</button>
+ </div>
+ <div class="wrap"><div class="info" id="s-info"></div><div id="s-res"></div></div>
+</div>`;
+  document.body.appendChild(root);
+  const $ = s => root.querySelector(s);
+
+  /* ---------- Stammdaten ---------- */
+  let REF = {}, PAY = {}, ST = {}, ZUG = 0;
+  const CH = [['woo', 'WooCommerce', /woo/i], ['amazon', 'Amazon', /amazon/i], ['ebay', 'eBay', /ebay/i], ['otto', 'Otto', /otto/i], ['kaufland', 'Kaufland', /kaufland|hitmeister/i], ['manual', 'Manuell', /manuell/i], ['shop', 'Shop (noosy)', /mandant|shop/i]];
+  const chOf = rid => { const n = REF[rid] || ''; const c = CH.find(x => x[2].test(n)); return c ? c[0] : 'other'; };
+  const PAYNAME = { 6034: 'WooCommerce Payments', 6001: 'PayPal', 2: 'Rechnung', 7: 'Vorkasse', 9: 'Amazon', 23: 'Otto', 15: 'Kaufland' };
+  const payName = id => PAYNAME[id] || PAY[id] || (id ? 'Zahlungsart ' + id : '–');
+  try {
+    const [r, p, s, cl] = await Promise.all([api('/rest/orders/referrers'), api('/rest/payments/methods'), api('/rest/orders/statuses?itemsPerPage=250'), api('/rest/accounts/contacts/classes')]);
+    arr(r).forEach(x => REF[Number(x.id)] = x.name);
+    arr(p).forEach(x => PAY[x.id] = x.paymentKey === 'PREPAYMENT' ? 'Vorkasse' : x.name);
+    arr(s).forEach(x => ST[x.statusId] = (x.names && (x.names.de || x.names.en)) || x.statusId);
+    ZUG = Number(Object.keys(cl || {}).find(id => /zugferd|e-?rechnung/i.test(cl[id]))) || 0;
+  } catch (e) { $('#s-info').innerHTML = '<span class="err">Stammdaten: ' + esc(e.message) + '</span>'; }
+  $('#s-ch').innerHTML += CH.map(c => `<option value="${c[0]}">${c[1]}</option>`).join('') + '<option value="other">Sonstige</option>';
+  // häufige Zahlungsarten zuerst, danach alle übrigen
+  const top = [6034, 6001, 2, 7, 9, 23, 15];
+  $('#s-pay').innerHTML += top.map(id => `<option value="${id}">${esc(payName(id))}</option>`).join('') + '<option disabled>──────────</option>' +
+    Object.keys(PAY).filter(id => !top.includes(Number(id))).sort((a, b) => String(PAY[a]).localeCompare(String(PAY[b]))).map(id => `<option value="${id}">${esc(PAY[id])}</option>`).join('');
+  $('#s-st').innerHTML += Object.keys(ST).sort((a, b) => a - b).map(id => `<option value="${id}">${esc(String(ST[id]).replace(/^\s*[\d.]+\s*\|\s*/, ''))} (${id})</option>`).join('');
+
+  /* ---------- Suche ---------- */
+  const W = 'with[]=addresses&with[]=amounts';
+  // Zeitraum-Liste parallel laden und 5 Minuten merken → Filter wechseln geht dann sofort
+  const CACHE = {};
+  async function ordersPaged(q, max, info) {
+    const key = q + '|' + max;
+    if (CACHE[key] && Date.now() - CACHE[key].t < 300000) return CACHE[key].list;
+    const get = p => api(`/rest/orders?${q}&${W}&itemsPerPage=250&page=${p}`);
+    const first = await get(1);
+    const last = Math.min(first.lastPageNumber || 1, Math.ceil(max / 250));
+    const pages = []; for (let p = 2; p <= last; p++) pages.push(p);
+    const res = [first]; let done = 1;
+    for (let i = 0; i < pages.length; i += 6) {
+      res.push(...await Promise.all(pages.slice(i, i + 6).map(p => get(p).then(j => { done++; info(`Lade Aufträge … ${Math.min(done * 250, first.totalsCount)} / ${first.totalsCount}`); return j; }))));
+    }
+    const list = res.flatMap(j => j.entries || []).slice(0, max);
+    CACHE[key] = { t: Date.now(), list };
+    return list;
+  }
+  async function byId(id) { try { return [await api(`/rest/orders/${id}?${W}`)]; } catch (e) { return []; } }
+  async function search() {
+    const q = $('#s-q').value.trim(), days = Number($('#s-time').value);
+    const from = days < 0 ? null : (() => { const d = new Date(); d.setDate(d.getDate() - days); return isoDay(d) + 'T00:00:00+01:00'; })();
+    $('#s-go').disabled = true; $('#s-info').textContent = 'Suche …'; $('#s-res').innerHTML = '';
+    const t0 = performance.now();
+    try {
+      let list = [], textHit = false;
+      if (q) {
+        textHit = true;
+        const jobs = [];
+        const enc = encodeURIComponent(q);
+        jobs.push(api(`/rest/orders?externalOrderId=${enc}&${W}`).then(j => j.entries || []).catch(() => []));
+        if (/^\d+$/.test(q)) {
+          jobs.push(byId(q));
+          // Rechnungsnummer → Auftrag
+          jobs.push(api(`/rest/orders/documents/find?numberWithPrefix=${enc}&with[]=references`).then(async j => { const ids = [...new Set((j.entries || []).flatMap(d => (d.references || []).filter(r => r.type === 'order').map(r => r.value)))]; return (await Promise.all(ids.map(byId))).flat(); }).catch(() => []));
+          jobs.push(api(`/rest/orders?contactId=${q}&${W}&itemsPerPage=100`).then(j => j.entries || []).catch(() => []));
+        }
+        if (!/^\d+$/.test(q) || q.length >= 4) {
+          // Name / Firma / E-Mail → Kunden → deren Aufträge
+          jobs.push(api(`/rest/accounts/contacts?itemsPerPage=15&fullText=${enc}`).then(async j => { const cs = (j.entries || []).slice(0, 15); return (await Promise.all(cs.map(c => api(`/rest/orders?contactId=${c.id}&${W}&itemsPerPage=100`).then(x => x.entries || []).catch(() => [])))).flat(); }).catch(() => []));
+        }
+        const seen = new Set();
+        (await Promise.all(jobs)).flat().forEach(o => { if (o && o.id && !seen.has(o.id)) { seen.add(o.id); list.push(o); } });
+        if (from) list = list.filter(o => (o.createdAt || '') >= from.slice(0, 10));
+      } else {
+        list = await ordersPaged(from ? 'createdAtFrom=' + encodeURIComponent(from) : '', days < 0 || days > 90 ? 3000 : 5000, t => $('#s-info').textContent = t);
+      }
+      const ch = $('#s-ch').value, pay = $('#s-pay').value, st = $('#s-st').value;
+      list = list.filter(o => (!ch || chOf(Number(o.referrerId)) === ch) && (!pay || String(prop(o, 3)) === pay) && (!st || String(o.statusId) === st));
+      list.sort((a, b) => b.id - a.id);
+      ROWS = list;
+      render(list, Math.round(performance.now() - t0), textHit);
+    } catch (e) { $('#s-info').innerHTML = '<span class="err">✖ ' + esc(e.message) + '</span>'; }
+    $('#s-go').disabled = false;
+  }
+  const prop = (o, t) => ((o.properties || []).find(p => p.typeId == t) || {}).value;
+  let ROWS = [];
+  function render(list, ms, textHit) {
+    const days = $('#s-time').selectedOptions[0].textContent;
+    $('#s-info').textContent = `${list.length} Auftr${list.length === 1 ? 'ag' : 'äge'} gefunden · Zeitraum: ${days} · ${(ms / 1000).toFixed(1)} s` + (!textHit && (Number($('#s-time').value) < 0 || Number($('#s-time').value) > 90) ? ' · bei langem Zeitraum nur die neuesten 3000 Aufträge durchsucht – für ältere bitte Name/Nummer eingeben' : '');
+    if (!list.length) { $('#s-res').innerHTML = '<div class="empty">Nichts gefunden. Zeitraum auf „Alle“ stellen oder anders suchen.</div>'; return; }
+    const shown = list.slice(0, 500);
+    $('#s-res').innerHTML = `<table><thead><tr><th>Auftrag</th><th>Datum</th><th>Kanal</th><th>Kunde</th><th>Bestell-Nr.</th><th>Zahlungsart</th><th>Status</th><th class="r">Betrag</th><th>Dokumente</th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table>${list.length > 500 ? '<div class="info">… nur die ersten 500 angezeigt – bitte eingrenzen.</div>' : ''}`;
+    $('#s-res').querySelectorAll('button.doc').forEach(b => b.onclick = () => openDoc(Number(b.closest('tr').dataset.id), b.dataset.doc, b));
+  }
+  function row(o) {
+    const bid = ((o.addressRelations || []).find(r => r.typeId == 1) || {}).addressId;
+    const rel = (o.addresses || []).find(x => x.id == bid) || (o.addresses || [])[0] || {};
+    const comp = dec(rel.name1 || ''), pers = dec([rel.name2, rel.name3].filter(Boolean).join(' '));
+    const mail = ((rel.options || []).find(x => x.typeId == 5) || {}).value || '';
+    const am = (o.amounts || []).find(x => x.isSystemCurrency) || (o.amounts || [])[0] || {};
+    const ref = REF[Number(o.referrerId)] || ('Herkunft ' + o.referrerId);
+    const mp = /amazon|otto/i.test(ref);
+    const typ = o.typeId === 7 ? '<span class="chip">Angebot</span> ' : o.typeId === 4 ? '<span class="chip">Gutschrift</span> ' : o.typeId === 3 ? '<span class="chip">Retoure</span> ' : '';
+    return `<tr data-id="${o.id}">
+      <td class="nw">${typ}<a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener">${o.id}</a></td>
+      <td class="nw">${deDate(o.createdAt)}<div class="sm">${(o.createdAt || '').slice(11, 16)}</div></td>
+      <td class="nw">${esc(ref)}</td>
+      <td><b>${esc(comp || pers || '–')}</b>${comp && pers ? '<div class="sm">' + esc(pers) + '</div>' : ''}<div class="sm">${esc([rel.postalCode, dec(rel.town || '')].filter(Boolean).join(' '))}${mail ? ' · ' + esc(mail) : ''}</div></td>
+      <td class="nw">${esc(prop(o, 7) || '')}</td>
+      <td class="nw">${esc(payName(Number(prop(o, 3))))}</td>
+      <td>${esc(String(o.statusName || ST[o.statusId] || o.statusId))}</td>
+      <td class="r">${eur(am.invoiceTotal ?? am.grossTotal, am.currency)}</td>
+      <td class="nw">${o.typeId === 7 ? '<span class="nodoc">–</span>' : mp ? '<span class="nodoc" title="Rechnung erstellt der Marktplatz">– </span>' : '<button class="doc" data-doc="invoice" title="Rechnung öffnen / drucken">R</button>'}${o.typeId === 7 ? '' : '<button class="doc" data-doc="delivery_note" title="Lieferschein öffnen / drucken">L</button>'}</td>
+    </tr>`;
+  }
+
+  /* ---------- Dokumente (vorhandene öffnen, fehlende nur nach Rückfrage erstellen) ---------- */
+  const isXml = d => /\.xml$/i.test((d && d.path) || '');
+  async function findDocs(id, type) { const j = await api('/rest/orders/documents/find?orderId=' + id + '&type=' + type); return (j.entries || []).filter(d => d.type === type).sort((a, b) => b.id - a.id); }
+  function modal(title) {
+    const m = document.createElement('div'); m.className = 'modal';
+    m.innerHTML = `<div class="box"><div class="ph"><h3>${esc(title)}</h3><span class="pst">wird geladen …</span><span style="margin-left:auto;display:flex;gap:8px" class="btns"><button data-p disabled>🖨 Drucken</button><a data-dl class="btnl" style="display:none">⬇ PDF</a><button class="sec" data-x>✕ Schließen</button></span></div><iframe></iframe></div>`;
+    $('#ks').appendChild(m);
+    m.querySelector('[data-x]').onclick = () => m.remove();
+    m.onclick = e => { if (e.target === m) m.remove(); };
+    return m;
+  }
+  async function openDoc(id, type, btn) {
+    const label = type === 'invoice' ? 'Rechnung' : 'Lieferschein';
+    btn.className = 'doc busy';
+    let m = null;
+    try {
+      let docs = await findDocs(id, type), d = docs[0];
+      if (!d) {
+        btn.className = 'doc';
+        if (!confirm(`Für Auftrag ${id} gibt es noch keine ${label}.\nJetzt in Plenty erstellen?`)) return;
+        btn.className = 'doc busy';
+        m = modal(`${label} · Auftrag ${id}`); m.querySelector('.pst').textContent = 'wird in Plenty erstellt …';
+        let body = {};
+        try { const j = await api('/rest/comments/order/' + id); const dt = arr(j).filter(c => /^Dokumenttext: /.test(c.text || '')).sort((a, b) => b.id - a.id)[0]; if (dt) { const t = dt.text.replace(/^Dokumenttext: /, '').trim(); if (t && t !== '(leer)') body = { comment: t }; } } catch (e) {}
+        await api('/rest/orders/' + id + '/documents/' + type + '/generate', { method: 'POST', body: JSON.stringify(body) });
+        for (let i = 0; i < 30 && !(d && d.status === 'done'); i++) { await new Promise(r => setTimeout(r, 1000)); d = (await findDocs(id, type))[0]; m.querySelector('.pst').textContent = 'wird erstellt … ' + (i + 1) + ' s'; }
+      }
+      if (!m) m = modal(`${label} · Auftrag ${id}`);
+      for (let i = 0; i < 30 && d && d.status !== 'done'; i++) { await new Promise(r => setTimeout(r, 1000)); d = (await findDocs(id, type))[0]; }
+      if (!d || d.status !== 'done') throw new Error(label + ' wurde nicht fertig erstellt');
+      // E-Rechnung: gleiche Nummer kann als PDF und XML vorliegen → PDF anzeigen, XML zusätzlich
+      let sib = [d];
+      if (d.numberWithPrefix) for (let i = 0; i < 6; i++) {
+        sib = (await findDocs(id, type)).filter(x => x.numberWithPrefix === d.numberWithPrefix && x.status === 'done');
+        if (sib.some(x => !isXml(x)) || !sib.some(isXml)) break;
+        await new Promise(r => setTimeout(r, 1000));
+      }
+      if (!sib.length) sib = [d];
+      const pdfD = sib.find(x => !isXml(x)), xmlD = sib.find(isXml), view = pdfD || d, vx = isXml(view);
+      const r = await fetch('/rest/documents/' + view.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
+      if (!r.ok) throw new Error('Download ' + r.status);
+      const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: vx ? 'text/xml' : 'application/pdf' }));
+      const fr = m.querySelector('iframe'); fr.src = url;
+      m.querySelector('.pst').innerHTML = esc(d.numberWithPrefix ? 'Nr. ' + d.numberWithPrefix + ' · ' + deDate(d.createdAt) : '') + (xmlD ? ` <span class="chip e">E-Rechnung ${pdfD ? 'PDF + XML' : 'nur XML'}</span>` : '') + (docs.length > sib.length ? ` <span class="sm">(${docs.length - sib.length} ältere Version(en) vorhanden)</span>` : '');
+      const pb = m.querySelector('[data-p]'); pb.disabled = vx;
+      pb.onclick = () => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { window.open(url, '_blank'); } };
+      const base = `${label}_${d.numberWithPrefix || id}`;
+      const dl = m.querySelector('[data-dl]'); dl.href = url; dl.download = base + (vx ? '.xml' : '.pdf'); dl.textContent = vx ? '⬇ XML' : '⬇ PDF'; dl.style.display = '';
+      if (xmlD && pdfD) {
+        const xr = await fetch('/rest/documents/' + xmlD.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
+        if (xr.ok) { const a = document.createElement('a'); a.className = 'btnl'; a.style.background = '#5b3fa8'; a.href = URL.createObjectURL(new Blob([await xr.arrayBuffer()], { type: 'application/xml' })); a.download = base + '.xml'; a.textContent = '⬇ XML (E-Rechnung)'; dl.after(a); }
+      }
+      btn.className = 'doc has';
+    } catch (e) {
+      btn.className = 'doc err';
+      if (m) { const s = m.querySelector('.pst'); s.textContent = '✖ ' + e.message; s.style.color = '#c00000'; } else alert(label + ': ' + e.message);
+    }
+  }
+
+  $('#s-go').onclick = search;
+  $('#s-q').onkeydown = e => { if (e.key === 'Enter') search(); };
+  ['#s-time', '#s-ch', '#s-pay', '#s-st'].forEach(s => $(s).onchange = () => { if ($('#s-res').innerHTML) search(); });
+  $('#s-clr').onclick = () => { $('#s-q').value = ''; $('#s-time').value = '30'; $('#s-ch').value = ''; $('#s-pay').value = ''; $('#s-st').value = ''; $('#s-res').innerHTML = ''; $('#s-info').textContent = ''; $('#s-q').focus(); };
+  $('#s-q').focus();
+})();
