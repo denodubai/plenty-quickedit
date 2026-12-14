@@ -23,14 +23,25 @@ class LagerSnapshotService
         $this->storage = $storage;
     }
 
-    /** Zeitstempel in deutscher Zeit (MEZ/MESZ), ohne „new“ – im Plugin-Code nicht erlaubt */
+    /** Tage seit 1970-01-01 für ein Datum – reine Rechnung (mktime/new sind im Plugin-Code nicht erlaubt) */
+    private function daysFromCivil($y, $m, $d)
+    {
+        $y -= ($m <= 2) ? 1 : 0;
+        $era = (int)(($y >= 0 ? $y : $y - 399) / 400);
+        $yoe = $y - $era * 400;
+        $doy = (int)((153 * ($m + ($m > 2 ? -3 : 9)) + 2) / 5) + $d - 1;
+        $doe = $yoe * 365 + (int)($yoe / 4) - (int)($yoe / 100) + $doy;
+        return $era * 146097 + $doe - 719468;
+    }
+
+    /** Zeitstempel in deutscher Zeit (MEZ/MESZ) */
     public function berlinTs()
     {
         $t = time();
         $y = (int)gmdate('Y', $t);
-        $start = gmmktime(1, 0, 0, 3, 31, $y);
+        $start = $this->daysFromCivil($y, 3, 31) * 86400 + 3600;
         $start -= ((int)gmdate('w', $start)) * 86400;   // letzter Sonntag im März, 01:00 UTC
-        $end = gmmktime(1, 0, 0, 10, 31, $y);
+        $end = $this->daysFromCivil($y, 10, 31) * 86400 + 3600;
         $end -= ((int)gmdate('w', $end)) * 86400;       // letzter Sonntag im Oktober, 01:00 UTC
         return $t + (($t >= $start && $t < $end) ? 7200 : 3600);
     }

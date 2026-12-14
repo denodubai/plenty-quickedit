@@ -25,7 +25,9 @@ class LagerMonatsendeCron extends CronHandler
         }
         // nachholen: Vormonat ohne Monatsend-Stand (nur in den ersten 3 Tagen)
         if ($day <= 3) {
-            $prev = gmdate('Y-m', gmmktime(0, 0, 0, (int)gmdate('n', $ts) - 1, 1, (int)gmdate('Y', $ts)));
+            $m = (int)gmdate('n', $ts);
+            $y = (int)gmdate('Y', $ts);
+            $prev = $m === 1 ? ($y - 1) . '-12' : $y . '-' . ($m - 1 < 10 ? '0' : '') . ($m - 1);
             if (!$service->hasMonthEnd($prev)) {
                 $service->createServerSnapshot('monatsende-nachgeholt', $prev);
             }
