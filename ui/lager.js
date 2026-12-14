@@ -292,12 +292,29 @@
       <div class="row" style="margin-top:10px"><div><label>Menge, die angekommen ist</label><input id="b-qty" value="${z.rest}" style="font-size:16px;font-weight:700"></div><div><label>EK netto / Stück</label><input id="b-ek" value="${String(z.ek || r.ek).replace('.', ',')}" style="font-size:16px"></div></div>
       <label style="display:flex;gap:6px;align-items:center;margin-top:10px;font-size:13px;color:#1d2a33"><input type="checkbox" id="b-art" checked style="width:auto"> EK auch als Einkaufspreis im Artikel speichern <span class="muted">(bisher ${eur(r.ek)})</span></label>
       <div class="muted" id="b-rest" style="margin-top:6px"></div>
-      <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="sec" data-x>Abbrechen</button><button class="sec" data-d title="Erwartetes Datum ändern">📅 Datum</button><button class="del" data-c title="Zulauf abbrechen">✖ Zulauf abbrechen</button><button class="ok" data-go style="font-size:15px">✔ Einbuchen</button></div><div class="msg" id="b-msg"></div>`);
+      <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="sec" data-x>Abbrechen</button><button class="sec" data-d title="Erwartetes Datum ändern">📅 Datum</button><button class="del" data-c title="Zulauf abbrechen">✖ Zulauf abbrechen</button><button data-ek title="Nur den EK im Zulauf speichern, nichts einbuchen">💾 Nur EK speichern</button><button class="ok" data-go style="font-size:15px">✔ Einbuchen</button></div><div class="msg" id="b-msg"></div>`);
     const upd = () => { const q = num(m.querySelector('#b-qty').value); m.querySelector('#b-rest').textContent = q < z.rest ? `Teil-Lieferung: ${int(z.rest - q)} Stück bleiben als Zulauf offen.` : q > z.rest ? `Mehr als bestellt (+${int(q - z.rest)}).` : 'Komplett angekommen – der Zulauf wird abgeschlossen.'; };
     m.querySelector('#b-qty').oninput = upd; upd();
     m.querySelector('[data-x]').onclick = () => m.remove();
     m.querySelector('[data-d]').onclick = () => { m.remove(); editDate(z); };
     m.querySelector('[data-c]').onclick = () => { m.remove(); cancelLine(r, z); };
+    m.querySelector('[data-ek]').onclick = async () => {
+      const ek = num(m.querySelector('#b-ek').value); const msg = (t, c) => m.querySelector('#b-msg').innerHTML = `<span class="${c}">${t}</span>`;
+      if (!(ek > 0)) return msg('EK darf nicht 0 sein.', 'err');
+      m.querySelector('[data-ek]').disabled = true;
+      try {
+        const o = await api('/rest/orders/' + z.orderId + '?with[]=orderItems.amounts');
+        const it = (o.orderItems || []).find(i => i.id === z.itemId); const am = it && (it.amounts || [])[0];
+        if (!am) throw new Error('Position nicht gefunden');
+        await api('/rest/orders/' + z.orderId, { method: 'PUT', body: JSON.stringify({ orderItems: [{ id: z.itemId, amounts: [{ id: am.id, isSystemCurrency: true, currency: am.currency || 'EUR', exchangeRate: 1, priceOriginalGross: +ek.toFixed(4) }] }] }) });
+        if (m.querySelector('#b-art').checked && Math.abs(ek - r.ek) > 0.0001 && r.itemId) await api('/rest/items/' + r.itemId + '/variations/' + r.vid, { method: 'PUT', body: JSON.stringify({ purchasePrice: ek }) });
+        const chk = await api('/rest/orders/' + z.orderId + '?with[]=orderItems.amounts');
+        const nv = Number((((chk.orderItems || []).find(i => i.id === z.itemId) || {}).amounts || [])[0]?.priceOriginalGross);
+        if (Math.abs(nv - ek) > 0.0001) throw new Error('Plenty hat den EK nicht übernommen (' + nv + ')');
+        z.ek = ek; msg(`✔ EK ${eur(ek)} im Zulauf gespeichert${m.querySelector('#b-art').checked ? ' (auch im Artikel)' : ''} – nichts eingebucht.`, 'good');
+        setTimeout(() => { m.remove(); load(); }, 1200);
+      } catch (e) { msg('✖ ' + esc(e.message), 'err'); m.querySelector('[data-ek]').disabled = false; }
+    };
     m.querySelector('[data-go]').onclick = async () => {
       const qty = Math.round(num(m.querySelector('#b-qty').value)), ek = num(m.querySelector('#b-ek').value);
       const msg = (t, c) => m.querySelector('#b-msg').innerHTML = `<span class="${c}">${t}</span>`;
