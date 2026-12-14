@@ -195,7 +195,7 @@
   const grpOf = r => { const i = GROUPS.findIndex(g => g[1](r.name)); return i < 0 ? GROUPS.length : i; };
   const size = n => { const m = /(\d+(?:[.,]\d+)?)\s*[x×]\s*(\d+(?:[.,]\d+)?)/i.exec(n || ''); return m ? num(m[1]) * num(m[2]) : (/rolle|50\s*m\b/i.test(n) ? 1e7 : 1e6); };
   const isSet = n => /set|paket|\d+er\b/i.test(n || '');
-  // aus Datei UND optimierter Ansicht raus: Silk/Silk-A Zuschnitte (nur die 50-m-Rollen bleiben), Netzteile, Dirndl-Bluse, Trachten-Badehose
+  // NUR aus der optimierten Ansicht raus (Datei rechnet alles mit): Silk/Silk-A Zuschnitte (nur die 50-m-Rollen bleiben), Netzteile, Dirndl-Bluse, Trachten-Badehose
   const outAll = r => { const n = r.name || ''; return (/silk(-a)? edition/i.test(n) && !/greensilk/i.test(n) && !/rolle|50\s*m\b/i.test(n)) || /netzteil|dirndl|badehose/i.test(n); };
   // nur in der Ansicht ausgeblendet (Datei rechnet sie mit)
   const hideView = r => /frohsinn|musicman|\bMA\b silikon|MA schutztasche|luftpolster/i.test(r.name);
@@ -400,14 +400,14 @@
   };
 
   /* ---------- Lagerbestandsdatei (CSV für Excel) ---------- */
-  const fileKeep = r => r.aktiv !== false && !/^NEW-/i.test(r.nr || '') && (r.nr || r.name) && !outAll(r);
+  const fileKeep = r => r.aktiv !== false && !/^NEW-/i.test(r.nr || '') && (r.nr || r.name);
   function csvBlob(rowsIn, d, art) {
     const deStamp = `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())} Uhr`;
     const c = v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const n = v => String(Math.round((Number(v) || 0) * 100) / 100).replace('.', ',');
     const rows = rowsIn.filter(r => fileKeep(r) && (r.phys || r.res || r.net)).sort((a, b) => String(a.nr).localeCompare(String(b.nr), 'de', { numeric: true }));
     const echt = rows.filter(r => !r.pk);
-    const lines = [`Lagerbestand Lager Keycoon (${WAREHOUSE});Stand ${deStamp}${art ? ' (' + art + ')' : ''};Bewertung: EK aus dem Artikel;nur aktive Artikel, ohne Baumarkt (NEW-), Silk/Silk-A nur Rollen`, '',
+    const lines = [`Lagerbestand Lager Keycoon (${WAREHOUSE});Stand ${deStamp}${art ? ' (' + art + ')' : ''};Bewertung: EK aus dem Artikel;nur aktive Artikel, ohne Baumarkt (NEW-)`, '',
       ['Artikel-Nr.', 'Artikel-ID', 'Varianten-ID', 'Name', 'EAN', 'Physischer Bestand', 'Reserviert', 'Verfügbar (netto)', 'EK netto', 'Warenwert netto', 'Zulauf', 'Hinweis'].join(';'),
       ...rows.map(r => [c(r.nr), r.itemId || '', r.vid, c(r.name), c(r.ean ? '="' + r.ean + '"' : ''), r.phys, r.res, r.net, n(r.ek), n(r.pk ? 0 : r.phys * r.ek), r.zq || '', r.pk ? 'Paket (Bestand abgeleitet, nicht im Warenwert)' : ''].join(';')),
       '', `;;;Summe (ohne Pakete);;${echt.reduce((a, r) => a + r.phys, 0)};;;;${n(echt.reduce((a, r) => a + r.phys * r.ek, 0))};;`];
