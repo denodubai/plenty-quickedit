@@ -565,6 +565,14 @@
       if (x) { const xb = new TextEncoder().encode(x); let s = ''; for (let i = 0; i < xb.length; i++) s += String.fromCharCode(xb[i]); atts.push({ name: String(a.name || 'Rechnung.pdf').replace(/\.pdf$/i, '.xml'), body: btoa(s), size: xb.length, contentType: 'application/xml' }); }
     }
     const isE = atts.length > pv.attachments.length;
+    // Mailtext bei E-Rechnung anpassen: XML + zusätzliche PDF erwähnen
+    let body = pv.body || '', subject = pv.subject || '';
+    if (isE) {
+      const etxt = 'im Anhang als E-Rechnung im XML-Format (ZUGFeRD / Factur-X) und zusätzlich als PDF zur Ansicht.';
+      if (/finden Sie im Anhang dieser E-Mail\./.test(body)) body = body.replace(/finden Sie im Anhang dieser E-Mail\./, 'erhalten Sie ' + etxt);
+      else body = body.replace(/(Bei Fragen)/, 'Ihre Rechnung erhalten Sie ' + etxt + '<br><br>$1');
+      subject = /Rechnung/.test(subject) ? subject.replace(/Rechnung/, 'E-Rechnung (XML + PDF)') : subject + ' – E-Rechnung (XML + PDF)';
+    }
     const def = (pv.to || []).map(x => x.email || x.address).filter(Boolean).join(', ');
     const inp = prompt(`Rechnung ${isE ? '(E-Rechnung: PDF + XML)' : '(PDF)'} für Auftrag ${orderId} senden an:\n(mehrere Adressen mit Komma)`, def);
     if (inp === null) return null;
@@ -576,7 +584,7 @@
     if (!account) throw new Error('Kein E-Mail-Konto gefunden');
     const old = pv.to || [];
     const to = list.map(e => { const o = old.find(x => (x.email || x.address || '').toLowerCase() === e.toLowerCase()); return { email: e, address: e, name: o ? o.name || '' : '' }; });
-    const r = await api('/rest/mail_templates/email_service/sendPreview', { method: 'POST', body: JSON.stringify({ account, to, cc: pv.cc || [], bcc: pv.bcc || [], replyTo: pv.replyTo || [], subject: pv.subject, body: pv.body, attachments: atts, orders: [orderId], templateId: -60 }) });
+    const r = await api('/rest/mail_templates/email_service/sendPreview', { method: 'POST', body: JSON.stringify({ account, to, cc: pv.cc || [], bcc: pv.bcc || [], replyTo: pv.replyTo || [], subject, body, attachments: atts, orders: [orderId], templateId: -60 }) });
     if (!(r && (r.success === 1 || r.success === true))) throw new Error((r && r.message) || 'E-Mail konnte nicht gesendet werden');
     return { to: list.join(', '), isE };
   }
