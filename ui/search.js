@@ -67,11 +67,11 @@
  <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a href="index.html?tab=o">Offene Aufträge</a><a class="on" href="index.html?tab=s">Auftragssuche</a><a href="index.html?tab=n">Neuer Auftrag</a></nav>
  <div class="bar">
   <div><label>Suche (Auftrags-Nr., Bestell-Nr., Rechnungs-Nr., Kunden-Nr., Name, Firma, E-Mail)</label><input id="s-q" placeholder="leer = alle Aufträge im Zeitraum"></div>
-  <div><label>Zeitraum</label><select id="s-time"><option value="0">Heute</option><option value="7">7 Tage</option><option value="30" selected>30 Tage</option><option value="90">90 Tage</option><option value="365">1 Jahr</option><option value="-1">Alle</option></select></div>
+  <div><label>Zeitraum</label><select id="s-time"><option value="0">Heute</option><option value="7">7 Tage</option><option value="30" selected>30 Tage</option><option value="m0">Dieser Monat</option><option value="m1">Letzter Monat</option><option value="m2">Vorletzter Monat</option><option value="90">90 Tage</option><option value="365">1 Jahr</option><option value="-1">Alle</option></select></div>
   <div><label>Kanal</label><select id="s-ch"><option value="">Alle</option></select></div>
   <div><label>Zahlungsart</label><select id="s-pay"><option value="">Alle</option></select></div>
   <div><label>Status</label><select id="s-st"><option value="">Alle</option></select></div>
-  <button class="go" id="s-go">🔍 Suchen</button><button class="sec" id="s-clr">Leeren</button>
+  <button class="go" id="s-go">🔍 Suchen</button><button class="sec" id="s-clr">Leeren</button><button id="s-batch" style="display:none;background:#5b3fa8;margin-left:auto">🖨 Alle Rechnungen als eine PDF</button>
  </div>
  <div class="wrap"><div class="info" id="s-info"></div><div id="s-res"></div></div>
 </div>`;
@@ -119,8 +119,10 @@
   }
   async function byId(id) { try { return [await api(`/rest/orders/${id}?${W}`)]; } catch (e) { return []; } }
   async function search() {
-    const q = $('#s-q').value.trim(), days = Number($('#s-time').value);
-    const from = days < 0 ? null : (() => { const d = new Date(); d.setDate(d.getDate() - days); return isoDay(d) + 'T00:00:00+01:00'; })();
+    const q = $('#s-q').value.trim(), tv = $('#s-time').value, mon = /^m\d$/.test(tv), days = mon ? 0 : Number(tv);
+    let from = null, to = null;
+    if (mon) { const n = new Date(), a = new Date(n.getFullYear(), n.getMonth() - Number(tv[1]), 1), b = new Date(a.getFullYear(), a.getMonth() + 1, 1); from = isoDay(a) + 'T00:00:00+01:00'; to = isoDay(b) + 'T00:00:00+01:00'; }
+    else if (days >= 0) { const d = new Date(); d.setDate(d.getDate() - days); from = isoDay(d) + 'T00:00:00+01:00'; }
     $('#s-go').disabled = true; $('#s-info').textContent = 'Suche …'; $('#s-res').innerHTML = '';
     const t0 = performance.now();
     try {
@@ -143,8 +145,10 @@
         const seen = new Set();
         (await Promise.all(jobs)).flat().forEach(o => { if (o && o.id && !seen.has(o.id)) { seen.add(o.id); list.push(o); } });
         if (from) list = list.filter(o => (o.createdAt || '') >= from.slice(0, 10));
+        if (to) list = list.filter(o => (o.createdAt || '') < to.slice(0, 10));
       } else {
-        list = await ordersPaged(from ? 'createdAtFrom=' + encodeURIComponent(from) : '', days < 0 || days > 90 ? 3000 : 5000, t => $('#s-info').textContent = t);
+        list = await ordersPaged((from ? 'createdAtFrom=' + encodeURIComponent(from) : '') + (to ? '&createdAtTo=' + encodeURIComponent(to) : ''), !mon && (days < 0 || days > 90) ? 3000 : 5000, t => $('#s-info').textContent = t);
+        if (to) list = list.filter(o => (o.createdAt || '') < to.slice(0, 10));
       }
       const ch = $('#s-ch').value, pay = $('#s-pay').value, st = $('#s-st').value;
       list = list.filter(o => (!ch || chOf(Number(o.referrerId)) === ch) && (!pay || String(prop(o, 3)) === pay) && (!st || String(o.statusId) === st));
@@ -158,7 +162,9 @@
   let ROWS = [];
   function render(list, ms, textHit) {
     const days = $('#s-time').selectedOptions[0].textContent;
-    $('#s-info').textContent = `${list.length} Auftr${list.length === 1 ? 'ag' : 'äge'} gefunden · Zeitraum: ${days} · ${(ms / 1000).toFixed(1)} s` + (!textHit && (Number($('#s-time').value) < 0 || Number($('#s-time').value) > 90) ? ' · bei langem Zeitraum nur die neuesten 3000 Aufträge durchsucht – für ältere bitte Name/Nummer eingeben' : '');
+    $('#s-info').textContent = `${list.length} Auftr${list.length === 1 ? 'ag' : 'äge'} gefunden · Zeitraum: ${days} · ${(ms / 1000).toFixed(1)} s` + (!textHit && !/^m/.test($('#s-time').value) && (Number($('#s-time').value) < 0 || Number($('#s-time').value) > 90) ? ' · bei langem Zeitraum nur die neuesten 3000 Aufträge durchsucht – für ältere bitte Name/Nummer eingeben' : '');
+    const inv = list.filter(canInv);
+    $('#s-batch').style.display = inv.length ? '' : 'none'; $('#s-batch').textContent = `🖨 ${inv.length} Rechnung${inv.length === 1 ? '' : 'en'} als eine PDF`;
     if (!list.length) { $('#s-res').innerHTML = '<div class="empty">Nichts gefunden. Zeitraum auf „Alle“ stellen oder anders suchen.</div>'; return; }
     const shown = list.slice(0, 500);
     $('#s-res').innerHTML = `<table><thead><tr><th>Auftrag</th><th>Datum</th><th>Kanal</th><th>Kunde</th><th>Bestell-Nr.</th><th>Zahlungsart</th><th>Status</th><th class="r">Betrag</th><th>Dokumente</th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table>${list.length > 500 ? '<div class="info">… nur die ersten 500 angezeigt – bitte eingrenzen.</div>' : ''}`;
@@ -184,6 +190,58 @@
       <td class="r">${eur(am.invoiceTotal ?? am.grossTotal, am.currency)}</td>
       <td class="nw">${o.typeId === 7 ? '<span class="nodoc">–</span>' : mp ? '<span class="nodoc" title="Rechnung erstellt der Marktplatz">– </span>' : '<button class="doc" data-doc="invoice" title="Rechnung öffnen / drucken">R</button>'}${o.typeId === 7 ? '' : '<button class="doc" data-doc="delivery_note" title="Lieferschein öffnen / drucken">L</button>'}</td>
     </tr>`;
+  }
+
+  // Rechnung möglich: echte Aufträge, nicht Amazon/Otto (die rechnen selbst ab)
+  const canInv = o => o.typeId === 1 && !/amazon|otto/i.test(REF[Number(o.referrerId)] || '');
+
+  /* ---------- Sammel-PDF: alle vorhandenen Rechnungen der Trefferliste in einer PDF (z. B. für den Steuerberater) ---------- */
+  let PDFLIB = null;
+  const loadPdfLib = () => PDFLIB || (PDFLIB = new Promise((res, rej) => { if (window.PDFLib) return res(window.PDFLib); const sc = document.createElement('script'); sc.src = 'pdf-lib.min.js?v=1'; sc.onload = () => res(window.PDFLib); sc.onerror = () => { PDFLIB = null; rej(new Error('PDF-Bibliothek konnte nicht geladen werden')); }; document.head.appendChild(sc); }));
+  async function batchPdf() {
+    const list = ROWS.filter(canInv);
+    if (!list.length) return;
+    const lbl = [$('#s-time').selectedOptions[0].textContent, $('#s-ch').value ? $('#s-ch').selectedOptions[0].textContent : '', $('#s-pay').value ? $('#s-pay').selectedOptions[0].textContent : ''].filter(Boolean).join(' · ');
+    if (!confirm(`${list.length} Aufträge (${lbl}).\nAlle vorhandenen Rechnungen zu einer PDF zusammenfügen?\n\nEs werden keine neuen Rechnungen erstellt – Aufträge ohne Rechnung werden am Ende aufgelistet.`)) return;
+    const m = modal('Sammel-PDF Rechnungen · ' + lbl);
+    const st = t => m.querySelector('.pst').textContent = t;
+    try {
+      st('lade PDF-Werkzeug …');
+      const { PDFDocument } = await loadPdfLib();
+      const found = [], missing = [], failed = [];
+      let done = 0;
+      const one = async o => {
+        try {
+          const docs = (await findDocs(o.id, 'invoice')).filter(d => d.status === 'done' && !isXml(d));
+          const d = docs[0];
+          if (!d) { missing.push(o.id); return; }
+          const r = await fetch('/rest/documents/' + d.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
+          if (!r.ok) throw new Error('Download ' + r.status);
+          found.push({ o, d, buf: await r.arrayBuffer() });
+        } catch (e) { failed.push(o.id + ' (' + e.message + ')'); }
+        finally { done++; st(`lade Rechnungen … ${done} / ${list.length}`); }
+      };
+      for (let i = 0; i < list.length; i += 5) await Promise.all(list.slice(i, i + 5).map(one));
+      if (!found.length) throw new Error('Keine Rechnungen gefunden.');
+      // nach Rechnungsnummer sortiert, so wie im Ordner abgeheftet
+      found.sort((a, b) => String(a.d.numberWithPrefix).localeCompare(String(b.d.numberWithPrefix), 'de', { numeric: true }));
+      st('füge zusammen …');
+      const out = await PDFDocument.create();
+      for (const f of found) {
+        try { const src = await PDFDocument.load(f.buf, { ignoreEncryption: true }); (await out.copyPages(src, src.getPageIndices())).forEach(p => out.addPage(p)); }
+        catch (e) { failed.push(f.o.id + ' (PDF defekt)'); }
+      }
+      const bytes = await out.save();
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      const fr = m.querySelector('iframe'); fr.src = url;
+      const nums = found.map(f => f.d.numberWithPrefix).filter(Boolean);
+      m.querySelector('.pst').innerHTML = `<b>${found.length} Rechnungen</b> · ${out.getPageCount()} Seiten${nums.length ? ' · Nr. ' + esc(nums[0]) + ' bis ' + esc(nums[nums.length - 1]) : ''}` +
+        (missing.length ? ` · <span class="err">${missing.length} ohne Rechnung: ${esc(missing.slice(0, 15).join(', '))}${missing.length > 15 ? ' …' : ''}</span>` : '') +
+        (failed.length ? ` · <span class="err">Fehler: ${esc(failed.slice(0, 5).join(', '))}</span>` : '');
+      const pb = m.querySelector('[data-p]'); pb.disabled = false;
+      pb.onclick = () => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { window.open(url, '_blank'); } };
+      const dl = m.querySelector('[data-dl]'); dl.href = url; dl.download = ('Rechnungen ' + lbl).replace(/[^\wäöüÄÖÜß .-]+/g, '_').replace(/\s+/g, '_') + '.pdf'; dl.style.display = '';
+    } catch (e) { const s = m.querySelector('.pst'); s.textContent = '✖ ' + e.message; s.style.color = '#c00000'; }
   }
 
   /* ---------- Dokumente (vorhandene öffnen, fehlende nur nach Rückfrage erstellen) ---------- */
@@ -262,8 +320,9 @@
   }
 
   $('#s-go').onclick = search;
+  $('#s-batch').onclick = batchPdf;
   $('#s-q').onkeydown = e => { if (e.key === 'Enter') search(); };
   ['#s-time', '#s-ch', '#s-pay', '#s-st'].forEach(s => $(s).onchange = () => { if ($('#s-res').innerHTML) search(); });
-  $('#s-clr').onclick = () => { $('#s-q').value = ''; $('#s-time').value = '30'; $('#s-ch').value = ''; $('#s-pay').value = ''; $('#s-st').value = ''; $('#s-res').innerHTML = ''; $('#s-info').textContent = ''; $('#s-q').focus(); };
+  $('#s-clr').onclick = () => { $('#s-q').value = ''; $('#s-time').value = '30'; $('#s-ch').value = ''; $('#s-pay').value = ''; $('#s-st').value = ''; $('#s-res').innerHTML = ''; $('#s-info').textContent = ''; $('#s-batch').style.display = 'none'; $('#s-q').focus(); };
   $('#s-q').focus();
 })();
