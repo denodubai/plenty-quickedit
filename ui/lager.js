@@ -49,7 +49,8 @@
 #kl .card input,#kl .card select,#kl .modal input,#kl .modal select{box-sizing:border-box;padding:7px 8px;border:1px solid #b9c4ca;border-radius:5px;font:inherit;font-size:13px;background:#fff;width:100%}
 #kl .row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}#kl .row>div{flex:1;min-width:140px}
 #kl table{border-collapse:collapse;width:100%;background:#fff}
-#kl th{background:#dfe6ea;text-align:left;padding:6px;white-space:nowrap;position:sticky;top:0;z-index:1;cursor:pointer}
+#kl th{background:#dfe6ea;text-align:left;padding:12px 8px;font-size:14px;white-space:nowrap;position:sticky;top:0;z-index:1;cursor:pointer}
+#kl tr.grp td{background:#173f52;color:#fff;font-weight:700;font-size:14px;padding:8px}
 #kl td{padding:5px 6px;border-bottom:1px solid #e6ebee;vertical-align:middle}
 #kl td.r,#kl th.r{text-align:right;white-space:nowrap}
 #kl tr.low td{background:#fde2e2}#kl tr.mid td{background:#fff3d6}#kl tr.pk td{color:#999}
@@ -71,7 +72,7 @@
   <input id="l-q" placeholder="Suche: Artikel-Nr., Name, EAN …" style="width:300px">
   <select id="l-f"><option value="">Alle mit Bestand / Zulauf</option><option value="low">Nachbestellen (Reichweite &lt; 2 Monate)</option><option value="zl">Nur mit Zulauf</option><option value="neg">Negativer Bestand</option><option value="all">Alle Artikel (auch inaktive, NEW-, ohne Bestand)</option></select>
   <button class="ok" id="l-new">🚚 Zulauf erfassen</button>
-  <button class="sec" id="l-reload">⟳ Neu laden</button>
+  <button class="sec" id="l-reload">⟳ Neu laden</button><button class="sec" id="l-grp" title="Nach Produktgruppen und Größe sortieren">☰ Gruppen</button>
   <button id="l-file">📄 Lagerbestandsdatei erstellen</button><span id="l-dl"></span>
   <span id="l-info" style="color:#cfe0e8"></span>
  </div>
@@ -113,9 +114,9 @@
   const supName = id => (SUP.find(s => s.id == id) || {}).name || ('Kontakt ' + id);
 
   /* ---------- Daten laden ---------- */
-  let ROWS = [], ZL = {}, SORT = { k: 'rw', d: 1 };
+  let ROWS = [], ZL = {}, SORT = { k: 'grp', d: 1 };
   const now = new Date();
-  const M = [0, 1, 2].map(k => { const a = new Date(now.getFullYear(), now.getMonth() - k, 1); return { y: a.getFullYear(), m: a.getMonth(), label: MON[a.getMonth()] + (k === 0 ? ' (bis heute)' : '') }; });
+  const M = [0, 1, 2].map(k => { const a = new Date(now.getFullYear(), now.getMonth() - k, 1); return { y: a.getFullYear(), m: a.getMonth(), label: k === 0 ? 'Akt. Monat' : MON[a.getMonth()] }; });
   async function load() {
     $('#l-list').innerHTML = 'lade Bestand, Verkäufe und Zulauf …'; $('#l-info').textContent = '';
     try {
@@ -170,6 +171,30 @@
     Object.values(out).forEach(l => l.sort((a, b) => (a.exp || '9').localeCompare(b.exp || '9')));
     return out;
   }
+  // Gruppen für die Ansicht (Reihenfolge = Wichtigkeit), innerhalb nach Größe aufsteigend
+  const GROUPS = [
+    ['FireMat Silk Edition', n => /silk edition/i.test(n) && !/silk-a|greensilk|schreibtisch/i.test(n)],
+    ['FireMat Silk-A Edition', n => /silk-a edition/i.test(n) && !/schreibtisch/i.test(n)],
+    ['FireMat Gold Edition', n => /gold edition/i.test(n) && !/schreibtisch/i.test(n)],
+    ['FireMat GreenSilk Edition', n => /greensilk edition/i.test(n) && !/schreibtisch/i.test(n)],
+    ['FireMat Black Edition', n => /black edition/i.test(n)],
+    ['FireMat Schreibtischunterlagen', n => /schreibtisch/i.test(n)],
+    ['Dokumententaschen & Taschen', n => /tasche|koffer|rucksack|travelbag|keyless|organizer/i.test(n) && !/verbandtasche|luftpolster|schutztasche - schwarz/i.test(n)],
+    ['Schilder', n => /schild|rettungs|brandschutz|notaus|defibrillator|fahrbarer feuerlöscher/i.test(n)],
+    ['Filament ABS / ABS+', n => /\babs\+?\b/i.test(n) && /filament/i.test(n)],
+    ['Filament PLA', n => /\bpla\b/i.test(n) && !/silk|pla\+/i.test(n) && /filament/i.test(n)],
+    ['Filament PLA+', n => /pla\+/i.test(n)],
+    ['Filament Silk PLA', n => /silk/i.test(n) && /pla/i.test(n)],
+    ['Filament PETG', n => /petg/i.test(n)],
+    ['Filament TPU / ASA / Sonstige', n => /tpu|asa|filament/i.test(n)],
+    ['Erste Hilfe & Sicherheit', n => /erste.hilfe|verband|warnweste|warndreieck|feuerlöschdecke|rauchwarn|hitzemelder|schlüsseltresor|handschuhe/i.test(n)],
+    ['Küche & Grill', n => /gas kochfeld|grillmatte/i.test(n)],
+  ];
+  const grpOf = r => { const i = GROUPS.findIndex(g => g[1](r.name)); return i < 0 ? GROUPS.length : i; };
+  const size = n => { const m = /(\d+(?:[.,]\d+)?)\s*[x×]\s*(\d+(?:[.,]\d+)?)/i.exec(n || ''); return m ? num(m[1]) * num(m[2]) : (/rolle|50\s*m\b/i.test(n) ? 1e7 : 1e6); };
+  const isSet = n => /set|paket|\d+er\b/i.test(n || '');
+  // nur in der Ansicht ausgeblendet (Datei rechnet sie mit)
+  const hideView = r => /frohsinn|musicman|\bMA\b silikon|MA schutztasche|luftpolster/i.test(r.name);
   // Standard: nur aktive Artikel, keine Baumarkt-Artikel (NEW-…), keine gelöschten Varianten
   const keep = r => r.known && r.aktiv && !/^NEW-/i.test(r.nr);
   const late = e => e && e.slice(0, 10) < new Date().toISOString().slice(0, 10);
@@ -181,26 +206,28 @@
     const list = ROWS.filter(r => {
       if (q && ![r.nr, r.name, r.ean].join(' ').toLowerCase().includes(q)) return false;
       if (f === 'all') return true;
-      if (r.pk || !keep(r)) return false;
+      if (r.pk || !keep(r) || hideView(r)) return false;
       if (f === 'low') return r.avg > 0 && (r.rwZ ?? 99) < 2;
       if (f === 'zl') return r.zq > 0;
       if (f === 'neg') return r.phys < 0 || r.net < 0;
       return r.phys || r.net || r.zq || r.sold.some(x => x);
     });
     const kf = { nr: r => r.nr, name: r => r.name.toLowerCase(), net: r => r.net, s0: r => r.sold[0], s1: r => r.sold[1], s2: r => r.sold[2], avg: r => r.avg, zq: r => r.zq, rw: r => r.rwZ ?? 1e9, wert: r => r.phys * r.ek };
-    const g = kf[SORT.k] || kf.rw;
-    list.sort((a, b) => { const x = g(a), y = g(b); return (x < y ? -1 : x > y ? 1 : 0) * SORT.d; });
+    const grouped = SORT.k === 'grp';
+    if (grouped) list.sort((a, b) => grpOf(a) - grpOf(b) || (isSet(a.name) - isSet(b.name)) || size(a.name) - size(b.name) || a.name.localeCompare(b.name, 'de', { numeric: true }));
+    else { const g = kf[SORT.k] || kf.rw; list.sort((a, b) => { const x = g(a), y = g(b); return (x < y ? -1 : x > y ? 1 : 0) * SORT.d; }); }
     const echt = ROWS.filter(r => !r.pk && keep(r));
     $('#l-sum').innerHTML = `<div>Stück im Lager<b>${int(echt.reduce((a, r) => a + r.phys, 0))}</b></div><div>Warenwert (EK Artikel)<b>${eur(echt.reduce((a, r) => a + r.phys * r.ek, 0))}</b></div><div>Unterwegs<b>${int(echt.reduce((a, r) => a + r.zq, 0))} Stück</b></div><div>Nachbestellen<b style="color:#c00000">${echt.filter(r => r.avg > 0 && (r.rwZ ?? 99) < 2).length} Artikel</b></div><div>Negativ<b>${echt.filter(r => r.phys < 0 || r.net < 0).length}</b></div>`;
     const th = (k, t, c = '') => `<th class="${c}" data-k="${k}">${t}${SORT.k === k ? (SORT.d > 0 ? ' ▲' : ' ▼') : ''}</th>`;
-    $('#l-list').innerHTML = list.length ? `<table><thead><tr>${th('nr', 'Artikel-Nr.')}${th('name', 'Name')}${th('net', 'Bestand', 'r')}${th('s0', 'Verkauft ' + M[0].label, 'r')}${th('s1', M[1].label, 'r')}${th('s2', M[2].label, 'r')}${th('avg', 'Ø / Monat', 'r')}${th('zq', 'Zulauf', 'r')}${th('rw', 'Reichweite', 'r')}${th('wert', 'Warenwert', 'r')}<th></th></tr></thead><tbody>${list.slice(0, 800).map(r => {
+    $('#l-list').innerHTML = list.length ? `<table><thead><tr>${th('nr', 'Artikel-Nr.')}${th('name', 'Name')}${th('net', 'Bestand', 'r')}${th('zq', 'Zulauf', 'r')}${th('s0', M[0].label, 'r')}${th('s1', M[1].label, 'r')}${th('s2', M[2].label, 'r')}${th('avg', 'Ø / Monat', 'r')}${th('rw', 'Reichweite', 'r')}${th('wert', 'Warenwert', 'r')}<th></th></tr></thead><tbody>${list.slice(0, 800).map((r, i, a) => {
+      const gh = grouped && (i === 0 || grpOf(a[i - 1]) !== grpOf(r)) ? `<tr class="grp"><td colspan="11">${esc((GROUPS[grpOf(r)] || ['Sonstige Artikel'])[0])}</td></tr>` : '';
       const c = rwCls(r);
       const zl = r.zq ? `<span class="zl${r.zl.some(x => late(x.exp)) ? ' late' : ''}" data-vid="${r.vid}">🚚 ${int(r.zq)}</span>` : '';
-      return `<tr class="${r.pk ? 'pk' : r.phys < 0 || r.net < 0 || c === 'low' ? 'low' : c === 'mid' ? 'mid' : ''}" data-vid="${r.vid}">
+      return gh + `<tr class="${r.pk ? 'pk' : r.phys < 0 || r.net < 0 || c === 'low' ? 'low' : c === 'mid' ? 'mid' : ''}" data-vid="${r.vid}">
         <td><b>${esc(r.nr)}</b>${r.aktiv ? '' : ' <span class="chip" style="background:#eee">inaktiv</span>'}${r.pk ? ' <span class="chip" style="background:#eee">Paket</span>' : ''}</td><td>${esc(r.name)}</td>
         <td class="r" title="physisch ${int(r.phys)} · reserviert ${int(r.res)}"><b>${int(r.net)}</b>${r.res ? `<div class="muted" style="font-size:11px">phys. ${int(r.phys)}</div>` : ''}</td>
-        <td class="r">${int(r.sold[0])}</td><td class="r">${int(r.sold[1])}</td><td class="r">${int(r.sold[2])}</td><td class="r">${r.avg ? int(Math.round(r.avg)) : '–'}</td>
         <td class="r">${zl}</td>
+        <td class="r">${int(r.sold[0])}</td><td class="r">${int(r.sold[1])}</td><td class="r">${int(r.sold[2])}</td><td class="r">${r.avg ? int(Math.round(r.avg)) : '–'}</td>
         <td class="r"><span class="rw ${c}" title="ohne Zulauf: ${rwTxt(r.rw)} · mit Zulauf: ${rwTxt(r.rwZ)}">${rwTxt(r.rwZ)}</span></td>
         <td class="r">${r.pk ? '–' : eur(r.phys * r.ek)}</td>
         <td style="white-space:nowrap">${r.zq ? '<button class="ok sm" data-a="in" title="Wareneingang buchen">📥 Rein</button> ' : ''}${r.pk ? '' : '<button class="sm" data-a="zl" title="Zulauf für diesen Artikel erfassen">🚚＋</button> <button class="sec sm" data-a="kor" title="Bestand korrigieren">✎</button>'}</td></tr>`;
@@ -216,6 +243,7 @@
   $('#l-q').oninput = () => render();
   $('#l-f').onchange = () => render();
   $('#l-reload').onclick = load;
+  $('#l-grp').onclick = () => { SORT = { k: 'grp', d: 1 }; render(); };
 
   /* ---------- Helfer ---------- */
   let ME = null; const me = async () => ME || (ME = await api('/rest/users/me'));
