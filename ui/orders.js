@@ -382,6 +382,21 @@
   async function findDoc(id, type) { return (await findDocs(id, type))[0]; }
   // E-Rechnung: zu einer Rechnungsnummer kann es PDF und XML geben (Vorlage PDF/A3 + Factur-X) oder nur XML
   const isXml = d => /\.xml$/i.test((d && d.path) || '');
+  // ZUGFeRD/Factur-X: XML steckt in der PDF/A-3 (EmbeddedFile) → für den separaten Download herausholen
+  async function pdfXml(buf) {
+    try {
+      const u8 = new Uint8Array(buf), t = new TextDecoder('latin1').decode(u8);
+      const m = /\/Type\s*\/EmbeddedFile[^>]*?\/Length\s+(\d+)[^>]*>>\s*stream\r?\n/.exec(t) || /\/Length\s+(\d+)[^>]*\/Type\s*\/EmbeddedFile[^>]*>>\s*stream\r?\n/.exec(t);
+      if (!m) return null;
+      const s = m.index + m[0].length, data = u8.slice(s, s + Number(m[1]));
+      const head = t.slice(Math.max(0, t.lastIndexOf('obj', m.index)), s);
+      if (!/FlateDecode/.test(head)) return new TextDecoder().decode(data);
+      const ds = new DecompressionStream('deflate'); const w = ds.writable.getWriter(); w.write(data); w.close();
+      const x = await new Response(ds.readable).text();
+      return /<rsm:CrossIndustryInvoice|<\?xml/.test(x) ? x : null;
+    } catch (e) { return null; }
+  }
+
   function pdfModal(title) {
     const m = document.createElement('div'); m.className = 'modal';
     m.innerHTML = `<div class="box pdf"><div class="ph"><h3>${esc(title)}</h3><span class="pst">wird geladen …</span><span style="margin-left:auto;display:flex;gap:8px"><button data-p disabled>🖨 Drucken</button><a data-dl class="btnl" style="display:none">⬇ Download</a><button class="sec" data-x>✕ Schließen</button></span></div><iframe></iframe></div>`;
@@ -425,17 +440,18 @@
       const view = pdfD || d, viewXml = isXml(view);
       const r = await fetch('/rest/documents/' + view.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
       if (!r.ok) throw new Error('Download ' + r.status);
-      const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: viewXml ? 'text/xml' : 'application/pdf' }));
+      const buf = await r.arrayBuffer();
+      const url = URL.createObjectURL(new Blob([buf], { type: viewXml ? 'text/xml' : 'application/pdf' }));
       const fr = m.querySelector('iframe'); fr.src = url;
-      st((d.numberWithPrefix ? 'Nr. ' + d.numberWithPrefix : '') + (xmlD ? (pdfD ? ' · E-Rechnung: PDF + XML' : ' · E-Rechnung: nur XML') : ''));
+      const emb = !viewXml && !xmlD && type === 'invoice' ? await pdfXml(buf) : null;
+      st((d.numberWithPrefix ? 'Nr. ' + d.numberWithPrefix : '') + (emb ? ' · E-Rechnung ZUGFeRD (XML in der PDF)' : xmlD ? (pdfD ? ' · E-Rechnung: PDF + XML' : ' · E-Rechnung: nur XML') : ''));
       const pb = m.querySelector('[data-p]'); pb.disabled = viewXml;
       pb.onclick = () => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { window.open(url, '_blank'); } };
       const base = `${type === 'invoice' ? 'Rechnung' : 'Lieferschein'}_${d.numberWithPrefix || id}`;
       const dl = m.querySelector('[data-dl]'); dl.href = url; dl.download = base + (viewXml ? '.xml' : '.pdf'); dl.textContent = viewXml ? '⬇ XML' : '⬇ PDF'; dl.style.display = '';
-      if (xmlD && pdfD) {
-        const xr = await fetch('/rest/documents/' + xmlD.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
-        if (xr.ok) { const xu = URL.createObjectURL(new Blob([await xr.arrayBuffer()], { type: 'application/xml' })); const a = document.createElement('a'); a.className = 'btnl'; a.href = xu; a.download = base + '.xml'; a.textContent = '⬇ XML (E-Rechnung)'; dl.after(a); }
-      }
+      let xblob = emb ? new Blob([emb], { type: 'application/xml' }) : null;
+      if (xmlD && pdfD) { const xr = await fetch('/rest/documents/' + xmlD.id, { headers: { Authorization: 'Bearer ' + TOKEN } }); if (xr.ok) xblob = new Blob([await xr.arrayBuffer()], { type: 'application/xml' }); }
+      if (xblob) { const a = document.createElement('a'); a.className = 'btnl'; a.style.background = '#5b3fa8'; a.href = URL.createObjectURL(xblob); a.download = base + '.xml'; a.textContent = '⬇ XML (E-Rechnung)'; dl.after(a); }
       btn.className = 'doc has'; btn.title = label + ' ' + (d.numberWithPrefix || '') + ' öffnen';
       stat(`✔ ${label} ${d.numberWithPrefix || ''} für ${id}`);
     } catch (e) {

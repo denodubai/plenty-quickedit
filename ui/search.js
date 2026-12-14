@@ -188,6 +188,21 @@
 
   /* ---------- Dokumente (vorhandene öffnen, fehlende nur nach Rückfrage erstellen) ---------- */
   const isXml = d => /\.xml$/i.test((d && d.path) || '');
+
+  // ZUGFeRD/Factur-X: XML steckt in der PDF/A-3 (EmbeddedFile) → für den separaten Download herausholen
+  async function pdfXml(buf) {
+    try {
+      const u8 = new Uint8Array(buf), t = new TextDecoder('latin1').decode(u8);
+      const m = /\/Type\s*\/EmbeddedFile[^>]*?\/Length\s+(\d+)[^>]*>>\s*stream\r?\n/.exec(t) || /\/Length\s+(\d+)[^>]*\/Type\s*\/EmbeddedFile[^>]*>>\s*stream\r?\n/.exec(t);
+      if (!m) return null;
+      const s = m.index + m[0].length, data = u8.slice(s, s + Number(m[1]));
+      const head = t.slice(Math.max(0, t.lastIndexOf('obj', m.index)), s);
+      if (!/FlateDecode/.test(head)) return new TextDecoder().decode(data);
+      const ds = new DecompressionStream('deflate'); const w = ds.writable.getWriter(); w.write(data); w.close();
+      const x = await new Response(ds.readable).text();
+      return /<rsm:CrossIndustryInvoice|<\?xml/.test(x) ? x : null;
+    } catch (e) { return null; }
+  }
   async function findDocs(id, type) { const j = await api('/rest/orders/documents/find?orderId=' + id + '&type=' + type); return (j.entries || []).filter(d => d.type === type).sort((a, b) => b.id - a.id); }
   function modal(title) {
     const m = document.createElement('div'); m.className = 'modal';
@@ -227,17 +242,18 @@
       const pdfD = sib.find(x => !isXml(x)), xmlD = sib.find(isXml), view = pdfD || d, vx = isXml(view);
       const r = await fetch('/rest/documents/' + view.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
       if (!r.ok) throw new Error('Download ' + r.status);
-      const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: vx ? 'text/xml' : 'application/pdf' }));
+      const buf = await r.arrayBuffer();
+      const url = URL.createObjectURL(new Blob([buf], { type: vx ? 'text/xml' : 'application/pdf' }));
       const fr = m.querySelector('iframe'); fr.src = url;
-      m.querySelector('.pst').innerHTML = esc(d.numberWithPrefix ? 'Nr. ' + d.numberWithPrefix + ' · ' + deDate(d.createdAt) : '') + (xmlD ? ` <span class="chip e">E-Rechnung ${pdfD ? 'PDF + XML' : 'nur XML'}</span>` : '') + (docs.length > sib.length ? ` <span class="sm">(${docs.length - sib.length} ältere Version(en) vorhanden)</span>` : '');
+      const emb = !vx && !xmlD && type === 'invoice' ? await pdfXml(buf) : null;
+      m.querySelector('.pst').innerHTML = esc(d.numberWithPrefix ? 'Nr. ' + d.numberWithPrefix + ' · ' + deDate(d.createdAt) : '') + (emb ? ' <span class="chip e">E-Rechnung ZUGFeRD (XML in der PDF)</span>' : xmlD ? ` <span class="chip e">E-Rechnung ${pdfD ? 'PDF + XML' : 'nur XML'}</span>` : '') + (docs.length > sib.length ? ` <span class="sm">(${docs.length - sib.length} ältere Version(en) vorhanden)</span>` : '');
       const pb = m.querySelector('[data-p]'); pb.disabled = vx;
       pb.onclick = () => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { window.open(url, '_blank'); } };
       const base = `${label}_${d.numberWithPrefix || id}`;
       const dl = m.querySelector('[data-dl]'); dl.href = url; dl.download = base + (vx ? '.xml' : '.pdf'); dl.textContent = vx ? '⬇ XML' : '⬇ PDF'; dl.style.display = '';
-      if (xmlD && pdfD) {
-        const xr = await fetch('/rest/documents/' + xmlD.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
-        if (xr.ok) { const a = document.createElement('a'); a.className = 'btnl'; a.style.background = '#5b3fa8'; a.href = URL.createObjectURL(new Blob([await xr.arrayBuffer()], { type: 'application/xml' })); a.download = base + '.xml'; a.textContent = '⬇ XML (E-Rechnung)'; dl.after(a); }
-      }
+      let xblob = emb ? new Blob([emb], { type: 'application/xml' }) : null;
+      if (xmlD && pdfD) { const xr = await fetch('/rest/documents/' + xmlD.id, { headers: { Authorization: 'Bearer ' + TOKEN } }); if (xr.ok) xblob = new Blob([await xr.arrayBuffer()], { type: 'application/xml' }); }
+      if (xblob) { const a = document.createElement('a'); a.className = 'btnl'; a.style.background = '#5b3fa8'; a.href = URL.createObjectURL(xblob); a.download = base + '.xml'; a.textContent = '⬇ XML (E-Rechnung)'; dl.after(a); }
       btn.className = 'doc has';
     } catch (e) {
       btn.className = 'doc err';

@@ -537,15 +537,32 @@
     return ensureDoc(id, type);
   }
   const isXmlDoc = d => /\.xml$/i.test((d && d.path) || '');
+  // ZUGFeRD/Factur-X: XML steckt in der PDF/A-3 (EmbeddedFile) → für den separaten Download herausholen
+  async function pdfXml(buf) {
+    try {
+      const u8 = new Uint8Array(buf), t = new TextDecoder('latin1').decode(u8);
+      const m = /\/Type\s*\/EmbeddedFile[^>]*?\/Length\s+(\d+)[^>]*>>\s*stream\r?\n/.exec(t) || /\/Length\s+(\d+)[^>]*\/Type\s*\/EmbeddedFile[^>]*>>\s*stream\r?\n/.exec(t);
+      if (!m) return null;
+      const s = m.index + m[0].length, data = u8.slice(s, s + Number(m[1]));
+      const head = t.slice(Math.max(0, t.lastIndexOf('obj', m.index)), s);
+      if (!/FlateDecode/.test(head)) return new TextDecoder().decode(data);
+      const ds = new DecompressionStream('deflate'); const w = ds.writable.getWriter(); w.write(data); w.close();
+      const x = await new Response(ds.readable).text();
+      return /<rsm:CrossIndustryInvoice|<\?xml/.test(x) ? x : null;
+    } catch (e) { return null; }
+  }
+
   async function showPdf(d, title, regen, xmlD) {
     const xml = isXmlDoc(d);
     const r = await fetch('/rest/documents/' + d.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
     if (!r.ok) throw new Error('Download ' + r.status);
-    const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: xml ? 'text/xml' : 'application/pdf' }));
+    const buf = await r.arrayBuffer();
+    const url = URL.createObjectURL(new Blob([buf], { type: xml ? 'text/xml' : 'application/pdf' }));
     let xurl = '';
     if (xmlD && xmlD.id !== d.id) { const xr = await fetch('/rest/documents/' + xmlD.id, { headers: { Authorization: 'Bearer ' + TOKEN } }); if (xr.ok) xurl = URL.createObjectURL(new Blob([await xr.arrayBuffer()], { type: 'application/xml' })); }
+    if (!xml && !xurl && d.type === 'invoice') { const e = await pdfXml(buf); if (e) xurl = URL.createObjectURL(new Blob([e], { type: 'application/xml' })); }
     const m = document.createElement('div'); m.className = 'modal';
-    m.innerHTML = `<div class="box"><div class="ph"><h3 style="margin:0">${esc(title)}</h3><span class="muted">${esc(d.numberWithPrefix || '')}${xml ? ' · E-Rechnung (nur XML)' : xurl ? ' · E-Rechnung: PDF + XML' : ''}</span><span style="margin-left:auto;display:flex;gap:8px">${regen ? '<button class="warn" data-r title="Aktuelles PDF archivieren und mit den aktuellen Auftragsdaten neu erstellen">🗂 Archivieren &amp; neu erstellen</button>' : ''}${xml ? '' : '<button data-p>🖨 Drucken</button>'}<a class="btnl" href="${url}" download="${esc(title)}.${xml ? 'xml' : 'pdf'}" style="padding:7px 13px;border-radius:5px;background:#45606d;color:#fff;text-decoration:none">⬇ ${xml ? 'XML' : 'PDF'}</a>${xurl ? `<a class="btnl" href="${xurl}" download="${esc(title)}.xml" style="padding:7px 13px;border-radius:5px;background:#5b3fa8;color:#fff;text-decoration:none">⬇ XML (E-Rechnung)</a>` : ''}<button class="sec" data-x>✕ Schließen</button></span></div><iframe src="${url}"></iframe></div>`;
+    m.innerHTML = `<div class="box"><div class="ph"><h3 style="margin:0">${esc(title)}</h3><span class="muted">${esc(d.numberWithPrefix || '')}${xml ? ' · E-Rechnung (nur XML)' : xurl ? ' · E-Rechnung ZUGFeRD (PDF + XML)' : ''}</span><span style="margin-left:auto;display:flex;gap:8px">${regen ? '<button class="warn" data-r title="Aktuelles PDF archivieren und mit den aktuellen Auftragsdaten neu erstellen">🗂 Archivieren &amp; neu erstellen</button>' : ''}${xml ? '' : '<button data-p>🖨 Drucken</button>'}<a class="btnl" href="${url}" download="${esc(title)}.${xml ? 'xml' : 'pdf'}" style="padding:7px 13px;border-radius:5px;background:#45606d;color:#fff;text-decoration:none">⬇ ${xml ? 'XML' : 'PDF'}</a>${xurl ? `<a class="btnl" href="${xurl}" download="${esc(title)}.xml" style="padding:7px 13px;border-radius:5px;background:#5b3fa8;color:#fff;text-decoration:none">⬇ XML (E-Rechnung)</a>` : ''}<button class="sec" data-x>✕ Schließen</button></span></div><iframe src="${url}"></iframe></div>`;
     $('#kn').appendChild(m);
     m.querySelector('[data-x]').onclick = () => m.remove();
     m.onclick = e => { if (e.target === m) m.remove(); };
@@ -622,7 +639,7 @@
       ${ORDER.pre ? '<div>Zahlungsart: <b>Vorkasse</b></div>' : `<div>Zahlungsziel: <b>${cust.ziel != null ? cust.ziel : Math.round(num($('#n-ziel').value))} Tage</b> · Valuta <b>${cust.valuta != null ? cust.valuta : Math.round(num($('#n-valuta').value))} Tage</b></div>`}
       <div>Kunde: <b>${esc(cust.name)}</b> (Kunde ${cust.contactId})${cust.email ? ' · ' + esc(cust.email) : ''}</div>
       ${cust.linkWarn ? `<div class="err" style="margin-top:6px">${esc(cust.linkWarn)}</div>` : ''}
-      ${isOffer || !ZUG ? '' : isZug(cust.classId) ? `<div>Rechnung: <b style="color:#5b3fa8">📄 E-Rechnung (ZUGFeRD) – PDF + XML</b></div>${ORDER.isNet ? '<div class="err">⚠ Netto-Auftrag (steuerfrei): Für Netto ist noch keine E-Rechnungs-Vorlage eingerichtet – Plenty erstellt eine normale PDF-Rechnung.</div>' : ''}` : '<div>Rechnung: normale PDF</div>'}
+      ${isOffer || !ZUG ? '' : isZug(cust.classId) ? `<div>Rechnung: <b style="color:#5b3fa8">📄 E-Rechnung (ZUGFeRD) – PDF mit eingebetteter XML</b></div>${ORDER.isNet ? '<div class="err">⚠ Netto-Auftrag (steuerfrei): Für Netto ist noch keine E-Rechnungs-Vorlage eingerichtet – Plenty erstellt eine normale PDF-Rechnung.</div>' : ''}` : '<div>Rechnung: normale PDF</div>'}
       <div class="actions">
         <button id="d-pdf">📄 ${dname} anzeigen</button>
         ${isOffer ? '' : '<button class="sec" id="d-inv">🧾 Rechnung anzeigen</button>'}
