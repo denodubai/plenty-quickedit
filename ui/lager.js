@@ -54,7 +54,7 @@
 #kl td{padding:5px 6px;border-bottom:1px solid #e6ebee;vertical-align:middle}
 #kl td.r,#kl th.r{text-align:right;white-space:nowrap}
 #kl tr.low td{background:#fde2e2}#kl tr.mid td{background:#fff3d6}#kl tr.pk td{color:#999}
-#kl .zl{display:inline-block;background:#e3f1ff;color:#174a7a;border-radius:4px;padding:1px 6px;font-weight:700;cursor:help;white-space:nowrap}
+#kl .zl{display:inline-block;background:#e3f1ff;color:#174a7a;border-radius:4px;padding:1px 6px;font-weight:700;cursor:pointer;white-space:nowrap}
 #kl .zl.late{background:#c00000;color:#fff}
 #kl .zd{font-size:11px;color:#4b6470;margin-top:2px}#kl .zd.late{color:#c00000;font-weight:700}
 #kl .chip{display:inline-block;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700}
@@ -196,6 +196,8 @@
   const grpOf = r => { const i = GROUPS.findIndex(g => g[1](r.name)); return i < 0 ? GROUPS.length : i; };
   const size = n => { const m = /(\d+(?:[.,]\d+)?)\s*[x×]\s*(\d+(?:[.,]\d+)?)/i.exec(n || ''); return m ? num(m[1]) * num(m[2]) : (/rolle|50\s*m\b/i.test(n) ? 1e7 : 1e6); };
   const isSet = n => /set|paket|\d+er\b/i.test(n || '');
+  // gleiches Produkt in anderer Größe → gleicher Grundname (Größe und Satzzeichen raus)
+  const base = n => String(n || '').toLowerCase().replace(/\d+(?:[.,]\d+)?\s*[x×]\s*\d+(?:[.,]\d+)?(?:\s*[x×]\s*\d+(?:[.,]\d+)?)?\s*(cm|mm)?/g, ' ').replace(/\b[a-z]\d{3}\b/g, ' ').replace(/[-–,.()\/]+/g, ' ').replace(/\s+/g, ' ').trim();
   // NUR aus der optimierten Ansicht raus (Datei rechnet alles mit): Silk/Silk-A Zuschnitte (nur die 50-m-Rollen bleiben), Netzteile, Dirndl-Bluse, Trachten-Badehose
   const outAll = r => { const n = r.name || ''; return (/silk(-a)? edition/i.test(n) && !/greensilk/i.test(n) && !/rolle|50\s*m\b/i.test(n)) || /netzteil|dirndl|badehose/i.test(n); };
   // nur in der Ansicht ausgeblendet (Datei rechnet sie mit)
@@ -219,7 +221,8 @@
     });
     const kf = { nr: r => r.nr, name: r => r.name.toLowerCase(), net: r => r.net, s0: r => r.sold[0], s1: r => r.sold[1], s2: r => r.sold[2], avg: r => r.avg, zq: r => r.zq, rw: r => r.rwZ ?? 1e9, wert: r => r.phys * r.ek };
     const grouped = SORT.k === 'grp';
-    if (grouped) list.sort((a, b) => grpOf(a) - grpOf(b) || (isSet(a.name) - isSet(b.name)) || size(a.name) - size(b.name) || a.name.localeCompare(b.name, 'de', { numeric: true }));
+    if (grouped) { const g0 = r => grpOf(r) < 5; // FireMat-Unterlagen: nach Größe; sonst Produkt für Produkt, darin nach Größe
+      list.sort((a, b) => grpOf(a) - grpOf(b) || (isSet(a.name) - isSet(b.name)) || (g0(a) ? 0 : base(a.name).localeCompare(base(b.name), 'de')) || size(a.name) - size(b.name) || a.name.localeCompare(b.name, 'de', { numeric: true })); }
     else { const g = kf[SORT.k] || kf.rw; list.sort((a, b) => { const x = g(a), y = g(b); return (x < y ? -1 : x > y ? 1 : 0) * SORT.d; }); }
     const echt = ROWS.filter(r => !r.pk && keep(r) && !outAll(r));
     const voll = ROWS.filter(r => !r.pk && keep(r)); // wie Lagerbestandsdatei
@@ -236,10 +239,11 @@
         <td class="r">${int(r.sold[0])}</td><td class="r">${int(r.sold[1])}</td><td class="r">${int(r.sold[2])}</td><td class="r">${r.avg ? int(Math.round(r.avg)) : '–'}</td>
         <td class="r"><span class="rw ${c}" title="ohne Zulauf: ${rwTxt(r.rw)} · mit Zulauf: ${rwTxt(r.rwZ)}">${rwTxt(r.rwZ)}</span></td>
         <td class="r">${r.pk ? '–' : eur(r.phys * r.ek)}</td>
-        <td style="white-space:nowrap">${r.zq ? '<button class="ok sm" data-a="in" title="Wareneingang buchen">📥 Rein</button> ' : ''}${r.pk ? '' : '<button class="sm" data-a="zl" title="Zulauf für diesen Artikel erfassen">🚚＋</button> <button class="sec sm" data-a="kor" title="Bestand korrigieren">✎</button>'}</td></tr>`;
+        <td style="white-space:nowrap">${r.zq ? '<button class="ok sm" data-a="in" title="Ware ist gekommen – einbuchen">📥 Einbuchen</button> ' : ''}${r.pk ? '' : '<button class="sm" data-a="zl" title="Zulauf für diesen Artikel erfassen">🚚＋</button> <button class="sec sm" data-a="kor" title="Bestand korrigieren">✎</button>'}</td></tr>`;
     }).join('')}</tbody></table>${list.length > 800 ? '<div class="muted" style="padding:8px">… nur die ersten 800 – bitte suchen/filtern.</div>' : ''}` : '<div class="muted">Keine Artikel für diesen Filter.</div>';
     $('#l-list').querySelectorAll('th[data-k]').forEach(t => t.onclick = () => { SORT = { k: t.dataset.k, d: SORT.k === t.dataset.k ? -SORT.d : 1 }; render(); });
     $('#l-list').querySelectorAll('.zl').forEach(z => {
+      z.onclick = () => { tip.style.display = 'none'; pickIn(ROWS.find(x => x.vid == z.dataset.vid)); };
       z.onmouseenter = () => { const l = ZL[z.dataset.vid] || []; tip.innerHTML = l.map(x => `<div><b>${int(x.rest)} Stück</b> · erwartet ${deDate(x.exp)}${late(x.exp) ? ' <b style="color:#ff8080">überfällig</b>' : ''}<br><span style="opacity:.8">${esc(supName(x.sup))} · Nachbestellung ${x.orderId}${x.got ? ' · ' + int(x.got) + ' schon da' : ''}</span></div>`).join('<hr style="border:0;border-top:1px solid #345">'); tip.style.display = ''; };
       z.onmousemove = e => { tip.style.left = Math.min(e.clientX + 14, innerWidth - 400) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; };
       z.onmouseleave = () => tip.style.display = 'none';
