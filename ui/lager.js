@@ -56,6 +56,7 @@
 #kl tr.low td{background:#fde2e2}#kl tr.mid td{background:#fff3d6}#kl tr.pk td{color:#999}
 #kl .zl{display:inline-block;background:#e3f1ff;color:#174a7a;border-radius:4px;padding:1px 6px;font-weight:700;cursor:pointer;white-space:nowrap}
 #kl .zl.late{background:#c00000;color:#fff}
+#kl .ekc{cursor:pointer;border-bottom:1px dashed #9ab}#kl .ekc:hover{color:#2e7d9a}
 #kl .zd{font-size:11px;color:#4b6470;margin-top:2px}#kl .zd.late{color:#c00000;font-weight:700}
 #kl .chip{display:inline-block;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700}
 #kl .rw{font-weight:700}#kl .rw.low{color:#c00000}#kl .rw.mid{color:#b06a00}#kl .rw.ok{color:#1f7a4d}
@@ -222,7 +223,7 @@
       if (f === 'neg') return r.phys < 0 || r.net < 0;
       return true;
     });
-    const kf = { nr: r => r.nr, name: r => r.name.toLowerCase(), net: r => r.net, s0: r => r.sold[0], s1: r => r.sold[1], s2: r => r.sold[2], avg: r => r.avg, zq: r => r.zq, rw: r => r.rwZ ?? 1e9, wert: r => r.phys * r.ek };
+    const kf = { nr: r => r.nr, name: r => r.name.toLowerCase(), net: r => r.net, s0: r => r.sold[0], s1: r => r.sold[1], s2: r => r.sold[2], avg: r => r.avg, zq: r => r.zq, rw: r => r.rwZ ?? 1e9, wert: r => r.phys * r.ek, ek: r => r.ek };
     const grouped = SORT.k === 'grp';
     if (grouped) { const g0 = r => grpOf(r) < 5; // FireMat-Unterlagen: nach Größe; sonst Produkt für Produkt, darin nach Größe
       list.sort((a, b) => grpOf(a) - grpOf(b) || (isSet(a.name) - isSet(b.name)) || (g0(a) ? 0 : base(a.name).localeCompare(base(b.name), 'de')) || size(a.name) - size(b.name) || a.name.localeCompare(b.name, 'de', { numeric: true })); }
@@ -231,8 +232,8 @@
     const voll = ROWS.filter(r => !r.pk && keep(r)); // wie Lagerbestandsdatei
     $('#l-sum').innerHTML = `<div title="wie Lagerbestandsdatei: alle aktiven Artikel ohne NEW-">Stück im Lager<b>${int(voll.reduce((a, r) => a + r.phys, 0))}</b></div><div title="wie Lagerbestandsdatei">Warenwert (EK Artikel)<b>${eur(voll.reduce((a, r) => a + r.phys * r.ek, 0))}</b></div><div>Unterwegs<b>${int(echt.reduce((a, r) => a + r.zq, 0))} Stück</b></div><div>Nachbestellen<b style="color:#c00000">${echt.filter(r => r.avg > 0 && (r.rwZ ?? 99) < 2).length} Artikel</b></div><div>Negativ<b>${echt.filter(r => r.phys < 0 || r.net < 0).length}</b></div>`;
     const th = (k, t, c = '') => `<th class="${c}" data-k="${k}">${t}${SORT.k === k ? (SORT.d > 0 ? ' ▲' : ' ▼') : ''}</th>`;
-    $('#l-list').innerHTML = list.length ? `<table><thead><tr>${th('nr', 'Artikel-Nr.')}${th('name', 'Name')}${th('net', 'Bestand', 'r')}${th('zq', 'Zulauf', 'r')}${th('s0', M[0].label, 'r')}${th('s1', M[1].label, 'r')}${th('s2', M[2].label, 'r')}${th('avg', 'Ø / Monat', 'r')}${th('rw', 'Reichweite', 'r')}${th('wert', 'Warenwert', 'r')}<th></th></tr></thead><tbody>${list.slice(0, 800).map((r, i, a) => {
-      const gh = grouped && (i === 0 || grpOf(a[i - 1]) !== grpOf(r)) ? `<tr class="grp"><td colspan="11">${esc((GROUPS[grpOf(r)] || ['Sonstige Artikel'])[0])}</td></tr>` : '';
+    $('#l-list').innerHTML = list.length ? `<table><thead><tr>${th('nr', 'Artikel-Nr.')}${th('name', 'Name')}${th('net', 'Bestand', 'r')}${th('zq', 'Zulauf', 'r')}${th('s0', M[0].label, 'r')}${th('s1', M[1].label, 'r')}${th('s2', M[2].label, 'r')}${th('avg', 'Ø / Monat', 'r')}${th('rw', 'Reichweite', 'r')}${th('ek', 'EK netto', 'r')}${th('wert', 'Warenwert', 'r')}<th></th></tr></thead><tbody>${list.slice(0, 800).map((r, i, a) => {
+      const gh = grouped && (i === 0 || grpOf(a[i - 1]) !== grpOf(r)) ? `<tr class="grp"><td colspan="12">${esc((GROUPS[grpOf(r)] || ['Sonstige Artikel'])[0])}</td></tr>` : '';
       const c = rwCls(r);
       const zl = r.zq ? `<span class="zl${r.zl.some(x => late(x.exp)) ? ' late' : ''}" data-vid="${r.vid}">${int(r.zq)}</span><div class="zd${r.zl.some(x => late(x.exp)) ? ' late' : ''}">${deDate(r.zl[0].exp).slice(0, 6)}${r.zl.length > 1 ? ' +' + (r.zl.length - 1) : ''}</div>` : '';
       return gh + `<tr class="${r.pk ? 'pk' : r.phys < 0 || r.net < 0 || c === 'low' ? 'low' : c === 'mid' ? 'mid' : ''}" data-vid="${r.vid}">
@@ -241,6 +242,7 @@
         <td class="r">${zl}</td>
         <td class="r">${int(r.sold[0])}</td><td class="r">${int(r.sold[1])}</td><td class="r">${int(r.sold[2])}</td><td class="r">${r.avg ? int(Math.round(r.avg)) : '–'}</td>
         <td class="r"><span class="rw ${c}" title="ohne Zulauf: ${rwTxt(r.rw)} · mit Zulauf: ${rwTxt(r.rwZ)}">${rwTxt(r.rwZ)}</span></td>
+        <td class="r"><span class="ekc" title="Klicken zum Ändern (Einkaufspreis im Artikel)">${eur(r.ek)}</span></td>
         <td class="r">${r.pk ? '–' : eur(r.phys * r.ek)}</td>
         <td style="white-space:nowrap">${r.zq ? '<button class="ok sm" data-a="in" title="Ware ist gekommen – einbuchen">📥 Einbuchen</button> ' : ''}${r.pk ? '' : '<button class="sm" data-a="zl" title="Zulauf für diesen Artikel erfassen">🚚＋</button> <button class="sec sm" data-a="kor" title="Bestand korrigieren">✎</button>'}</td></tr>`;
     }).join('')}</tbody></table>${list.length > 800 ? '<div class="muted" style="padding:8px">… nur die ersten 800 – bitte suchen/filtern.</div>' : ''}` : '<div class="muted">Keine Artikel für diesen Filter.</div>';
@@ -251,6 +253,7 @@
       z.onmousemove = e => { tip.style.left = Math.min(e.clientX + 14, innerWidth - 400) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; };
       z.onmouseleave = () => tip.style.display = 'none';
     });
+    $('#l-list').querySelectorAll('.ekc').forEach(e => e.onclick = () => editEk(ROWS.find(x => x.vid == e.closest('tr').dataset.vid)));
     $('#l-list').querySelectorAll('button[data-a]').forEach(b => b.onclick = () => { const r = ROWS.find(x => x.vid == b.closest('tr').dataset.vid); ({ in: () => pickIn(r), zl: () => quickZulauf(r), kor: () => correct(r) })[b.dataset.a](); });
   }
   $('#l-q').oninput = () => render();
@@ -324,6 +327,21 @@
     if (!confirm(`Zulauf ${r.nr} (${int(z.rest)} Stück, Nachbestellung ${z.orderId}) abbrechen?\nDie Ware wird NICHT eingebucht.`)) return;
     try { await comment(z.orderId, `${TAG} item=${z.itemId} qty=${z.rest} ek=0 var=${r.vid} – ABGEBROCHEN, nicht eingebucht (Keycoon Lagerbestand)`); await closeIfDone(z.orderId); load(); }
     catch (e) { alert('Fehler: ' + e.message); }
+  }
+
+  /* ---------- EK im Artikel ändern (ohne Buchung) ---------- */
+  async function editEk(r) {
+    if (!r || !r.itemId) return;
+    const v = prompt(`Einkaufspreis netto für ${r.nr} – ${r.name}\n(aktuell ${eur(r.ek)}):`, String(r.ek).replace('.', ','));
+    if (v === null) return;
+    const ek = num(v);
+    if (!(ek >= 0) || String(v).trim() === '') return alert('Bitte eine Zahl eingeben.');
+    try {
+      await api('/rest/items/' + r.itemId + '/variations/' + r.vid, { method: 'PUT', body: JSON.stringify({ purchasePrice: ek }) });
+      const chk = await api('/rest/items/' + r.itemId + '/variations/' + r.vid);
+      r.ek = Number(chk.purchasePrice) || 0;
+      render();
+    } catch (e) { alert('Fehler: ' + e.message); }
   }
 
   /* ---------- Bestand korrigieren (neuer Bestand absolut, Grund 301 Warenkorrektur) ---------- */
