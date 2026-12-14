@@ -208,7 +208,7 @@
   const baumarkt = r => /^NEW-/i.test(r.nr || '') && !/firemat/i.test(r.name || '');
   const keep = r => r.known && r.aktiv && !baumarkt(r);
   const late = e => e && e.slice(0, 10) < new Date().toISOString().slice(0, 10);
-  const rwCls = r => r.rwZ == null ? '' : r.rwZ < 1 ? 'low' : r.rwZ < 2 ? 'mid' : 'ok';
+  const rwCls = r => r.rw == null ? '' : r.rw < 1 ? 'low' : r.rw < 2 ? 'mid' : 'ok';
   const rwTxt = x => x == null ? '–' : x >= 24 ? '> 2 J.' : x.toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' Mon.';
 
   function render() {
@@ -223,7 +223,7 @@
       if (f === 'neg') return r.phys < 0 || r.net < 0;
       return true;
     });
-    const kf = { nr: r => r.nr, name: r => r.name.toLowerCase(), net: r => r.net, s0: r => r.sold[0], s1: r => r.sold[1], s2: r => r.sold[2], avg: r => r.avg, zq: r => r.zq, rw: r => r.rwZ ?? 1e9, wert: r => r.phys * r.ek, ek: r => r.ek };
+    const kf = { nr: r => r.nr, name: r => r.name.toLowerCase(), net: r => r.net, s0: r => r.sold[0], s1: r => r.sold[1], s2: r => r.sold[2], avg: r => r.avg, zq: r => r.zq, rw: r => r.rw ?? 1e9, wert: r => r.phys * r.ek, ek: r => r.ek };
     const grouped = SORT.k === 'grp';
     if (grouped) { const g0 = r => grpOf(r) < 5; // FireMat-Unterlagen: nach Größe; sonst Produkt für Produkt, darin nach Größe
       list.sort((a, b) => grpOf(a) - grpOf(b) || (isSet(a.name) - isSet(b.name)) || (g0(a) ? 0 : base(a.name).localeCompare(base(b.name), 'de')) || size(a.name) - size(b.name) || a.name.localeCompare(b.name, 'de', { numeric: true })); }
@@ -241,7 +241,7 @@
         <td class="r" title="physisch ${int(r.phys)} · reserviert ${int(r.res)}"><b>${int(r.net)}</b>${r.res ? `<div class="muted" style="font-size:11px">phys. ${int(r.phys)}</div>` : ''}</td>
         <td class="r">${zl}</td>
         <td class="r">${int(r.sold[0])}</td><td class="r">${int(r.sold[1])}</td><td class="r">${int(r.sold[2])}</td><td class="r">${r.avg ? int(Math.round(r.avg)) : '–'}</td>
-        <td class="r"><span class="rw ${c}" title="ohne Zulauf: ${rwTxt(r.rw)} · mit Zulauf: ${rwTxt(r.rwZ)}">${rwTxt(r.rwZ)}</span></td>
+        <td class="r"><span class="rw ${c}" title="Bestand ÷ Ø-Verkauf pro Monat">${rwTxt(r.rw)}</span>${r.zq ? `<div class="zd" title="(Bestand + Zulauf) ÷ Ø-Verkauf">mit Zulauf ${rwTxt(r.rwZ)}</div>` : ''}</td>
         <td class="r"><span class="ekc" title="Klicken zum Ändern (Einkaufspreis im Artikel)">${eur(r.ek)}</span></td>
         <td class="r">${r.pk ? '–' : eur(r.phys * r.ek)}</td>
         <td style="white-space:nowrap">${r.zq ? '<button class="ok sm" data-a="in" title="Ware ist gekommen – einbuchen">📥 Einbuchen</button> ' : ''}${r.pk ? '' : '<button class="sm" data-a="zl" title="Zulauf für diesen Artikel erfassen">🚚＋</button> <button class="sec sm" data-a="kor" title="Bestand korrigieren">✎</button>'}</td></tr>`;
