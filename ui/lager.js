@@ -69,8 +69,9 @@
 <div id="kl">
  <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a href="index.html?tab=o">Offene Aufträge</a><a href="index.html?tab=s">Auftragssuche</a><a href="index.html?tab=n">Neuer Auftrag</a><a class="on" href="index.html?tab=l">Lagerbestand</a></nav>
  <div class="bar">
-  <input id="l-q" placeholder="Suche: Artikel-Nr., Name, EAN …" style="width:300px">
-  <select id="l-f"><option value="">Alle mit Bestand / Zulauf</option><option value="low">Nachbestellen (Reichweite &lt; 2 Monate)</option><option value="zl">Nur mit Zulauf</option><option value="neg">Negativer Bestand</option><option value="all">Alle Artikel (auch inaktive, NEW-, ohne Bestand)</option></select>
+  <select id="l-mode" style="font-weight:700"><option value="opt">⭐ Optimierte Ansicht</option><option value="all">Alles anzeigen (alle Artikel aus Plenty)</option></select>
+  <input id="l-q" placeholder="Suche: Artikel-Nr., Name, EAN …" style="width:280px">
+  <select id="l-f"><option value="">Alle mit Bestand / Zulauf</option><option value="low">Nachbestellen (Reichweite &lt; 2 Monate)</option><option value="zl">Nur mit Zulauf</option><option value="neg">Negativer Bestand</option></select>
   <button class="ok" id="l-new">🚚 Zulauf erfassen</button>
   <button class="sec" id="l-reload">⟳ Neu laden</button><button class="sec" id="l-grp" title="Nach Produktgruppen und Größe sortieren">☰ Gruppen</button>
   <button class="warn" id="l-save" title="Aktuellen Stand in Plenty ablegen (mit Datum und Uhrzeit)">💾 Stand speichern</button><button id="l-file">📄 Datei jetzt herunterladen</button><span id="l-dl"></span>
@@ -136,7 +137,7 @@
       const sold = {};
       moves.forEach(mv => { if (Number(mv.reason) !== 201) return; const d = new Date(mv.createdAt); const k = M.findIndex(x => x.y === d.getFullYear() && x.m === d.getMonth()); if (k < 0) return; (sold[mv.variationId] = sold[mv.variationId] || [0, 0, 0])[k] += -Number(mv.quantity) || 0; });
       const S = {}; stock.forEach(s => S[s.variationId] = s);
-      const ids = new Set([...stock.map(s => s.variationId), ...Object.keys(ZL).map(Number)]);
+      const ids = new Set([...stock.map(s => s.variationId), ...Object.keys(ZL).map(Number), ...vars.map(v => v.id)]);
       const dayFrac = now.getDate() / new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
       ROWS = [...ids].map(id => {
         const v = V[id] || {}, s = S[id] || {};
@@ -194,6 +195,8 @@
   const grpOf = r => { const i = GROUPS.findIndex(g => g[1](r.name)); return i < 0 ? GROUPS.length : i; };
   const size = n => { const m = /(\d+(?:[.,]\d+)?)\s*[x×]\s*(\d+(?:[.,]\d+)?)/i.exec(n || ''); return m ? num(m[1]) * num(m[2]) : (/rolle|50\s*m\b/i.test(n) ? 1e7 : 1e6); };
   const isSet = n => /set|paket|\d+er\b/i.test(n || '');
+  // aus Datei UND optimierter Ansicht raus: Silk/Silk-A Zuschnitte (nur die 50-m-Rollen bleiben), Netzteile, Dirndl-Bluse, Trachten-Badehose
+  const outAll = r => { const n = r.name || ''; return (/silk(-a)? edition/i.test(n) && !/greensilk/i.test(n) && !/rolle|50\s*m\b/i.test(n)) || /netzteil|dirndl|badehose/i.test(n); };
   // nur in der Ansicht ausgeblendet (Datei rechnet sie mit)
   const hideView = r => /frohsinn|musicman|\bMA\b silikon|MA schutztasche|luftpolster/i.test(r.name);
   // Standard: nur aktive Artikel, keine Baumarkt-Artikel (NEW-…), keine gelöschten Varianten
@@ -206,18 +209,18 @@
     const q = $('#l-q').value.trim().toLowerCase(), f = $('#l-f').value;
     const list = ROWS.filter(r => {
       if (q && ![r.nr, r.name, r.ean].join(' ').toLowerCase().includes(q)) return false;
-      if (f === 'all') return true;
-      if (r.pk || !keep(r) || hideView(r)) return false;
+      if ($('#l-mode').value !== 'all' && (r.pk || !keep(r) || hideView(r) || outAll(r))) return false;
+      if (f === '') return $('#l-mode').value === 'all' ? true : (r.phys || r.net || r.zq || r.sold.some(x => x));
       if (f === 'low') return r.avg > 0 && (r.rwZ ?? 99) < 2;
       if (f === 'zl') return r.zq > 0;
       if (f === 'neg') return r.phys < 0 || r.net < 0;
-      return r.phys || r.net || r.zq || r.sold.some(x => x);
+      return true;
     });
     const kf = { nr: r => r.nr, name: r => r.name.toLowerCase(), net: r => r.net, s0: r => r.sold[0], s1: r => r.sold[1], s2: r => r.sold[2], avg: r => r.avg, zq: r => r.zq, rw: r => r.rwZ ?? 1e9, wert: r => r.phys * r.ek };
     const grouped = SORT.k === 'grp';
     if (grouped) list.sort((a, b) => grpOf(a) - grpOf(b) || (isSet(a.name) - isSet(b.name)) || size(a.name) - size(b.name) || a.name.localeCompare(b.name, 'de', { numeric: true }));
     else { const g = kf[SORT.k] || kf.rw; list.sort((a, b) => { const x = g(a), y = g(b); return (x < y ? -1 : x > y ? 1 : 0) * SORT.d; }); }
-    const echt = ROWS.filter(r => !r.pk && keep(r));
+    const echt = ROWS.filter(r => !r.pk && keep(r) && !outAll(r));
     $('#l-sum').innerHTML = `<div>Stück im Lager<b>${int(echt.reduce((a, r) => a + r.phys, 0))}</b></div><div>Warenwert (EK Artikel)<b>${eur(echt.reduce((a, r) => a + r.phys * r.ek, 0))}</b></div><div>Unterwegs<b>${int(echt.reduce((a, r) => a + r.zq, 0))} Stück</b></div><div>Nachbestellen<b style="color:#c00000">${echt.filter(r => r.avg > 0 && (r.rwZ ?? 99) < 2).length} Artikel</b></div><div>Negativ<b>${echt.filter(r => r.phys < 0 || r.net < 0).length}</b></div>`;
     const th = (k, t, c = '') => `<th class="${c}" data-k="${k}">${t}${SORT.k === k ? (SORT.d > 0 ? ' ▲' : ' ▼') : ''}</th>`;
     $('#l-list').innerHTML = list.length ? `<table><thead><tr>${th('nr', 'Artikel-Nr.')}${th('name', 'Name')}${th('net', 'Bestand', 'r')}${th('zq', 'Zulauf', 'r')}${th('s0', M[0].label, 'r')}${th('s1', M[1].label, 'r')}${th('s2', M[2].label, 'r')}${th('avg', 'Ø / Monat', 'r')}${th('rw', 'Reichweite', 'r')}${th('wert', 'Warenwert', 'r')}<th></th></tr></thead><tbody>${list.slice(0, 800).map((r, i, a) => {
@@ -243,6 +246,7 @@
   }
   $('#l-q').oninput = () => render();
   $('#l-f').onchange = () => render();
+  $('#l-mode').onchange = () => render();
   $('#l-reload').onclick = load;
   $('#l-grp').onclick = () => { SORT = { k: 'grp', d: 1 }; render(); };
 
@@ -396,14 +400,14 @@
   };
 
   /* ---------- Lagerbestandsdatei (CSV für Excel) ---------- */
-  const fileKeep = r => r.aktiv !== false && !/^NEW-/i.test(r.nr || '') && (r.nr || r.name);
+  const fileKeep = r => r.aktiv !== false && !/^NEW-/i.test(r.nr || '') && (r.nr || r.name) && !outAll(r);
   function csvBlob(rowsIn, d, art) {
     const deStamp = `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())} Uhr`;
     const c = v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const n = v => String(Math.round((Number(v) || 0) * 100) / 100).replace('.', ',');
     const rows = rowsIn.filter(r => fileKeep(r) && (r.phys || r.res || r.net)).sort((a, b) => String(a.nr).localeCompare(String(b.nr), 'de', { numeric: true }));
     const echt = rows.filter(r => !r.pk);
-    const lines = [`Lagerbestand Lager Keycoon (${WAREHOUSE});Stand ${deStamp}${art ? ' (' + art + ')' : ''};Bewertung: EK aus dem Artikel;nur aktive Artikel, ohne Baumarkt (NEW-)`, '',
+    const lines = [`Lagerbestand Lager Keycoon (${WAREHOUSE});Stand ${deStamp}${art ? ' (' + art + ')' : ''};Bewertung: EK aus dem Artikel;nur aktive Artikel, ohne Baumarkt (NEW-), Silk/Silk-A nur Rollen`, '',
       ['Artikel-Nr.', 'Artikel-ID', 'Varianten-ID', 'Name', 'EAN', 'Physischer Bestand', 'Reserviert', 'Verfügbar (netto)', 'EK netto', 'Warenwert netto', 'Zulauf', 'Hinweis'].join(';'),
       ...rows.map(r => [c(r.nr), r.itemId || '', r.vid, c(r.name), c(r.ean ? '="' + r.ean + '"' : ''), r.phys, r.res, r.net, n(r.ek), n(r.pk ? 0 : r.phys * r.ek), r.zq || '', r.pk ? 'Paket (Bestand abgeleitet, nicht im Warenwert)' : ''].join(';')),
       '', `;;;Summe (ohne Pakete);;${echt.reduce((a, r) => a + r.phys, 0)};;;;${n(echt.reduce((a, r) => a + r.phys * r.ek, 0))};;`];
