@@ -201,9 +201,11 @@
   // NUR aus der optimierten Ansicht raus (Datei rechnet alles mit): Silk/Silk-A Zuschnitte (nur die 50-m-Rollen bleiben), Netzteile, Dirndl-Bluse, Trachten-Badehose
   const outAll = r => { const n = r.name || ''; return (/silk(-a)? edition/i.test(n) && !/greensilk/i.test(n) && !/rolle|50\s*m\b/i.test(n)) || /netzteil|dirndl|badehose/i.test(n); };
   // nur in der Ansicht ausgeblendet (Datei rechnet sie mit)
-  const hideView = r => /frohsinn|musicman|\bMA\b silikon|MA schutztasche|luftpolster|gold edition|greensilk edition|schreibtisch/i.test(r.name);
+  const isRoll = r => /firemat/i.test(r.name || '') && /rolle|50\s*m\b/i.test(r.name || '');
+  const hideView = r => !isRoll(r) && /frohsinn|musicman|\bMA\b silikon|MA schutztasche|luftpolster|gold edition|greensilk edition|schreibtisch/i.test(r.name);
   // Standard: nur aktive Artikel, keine Baumarkt-Artikel (NEW-…), keine gelöschten Varianten
-  const keep = r => r.known && r.aktiv && !/^NEW-/i.test(r.nr);
+  const baumarkt = r => /^NEW-/i.test(r.nr || '') && !/firemat/i.test(r.name || '');
+  const keep = r => r.known && r.aktiv && !baumarkt(r);
   const late = e => e && e.slice(0, 10) < new Date().toISOString().slice(0, 10);
   const rwCls = r => r.rwZ == null ? '' : r.rwZ < 1 ? 'low' : r.rwZ < 2 ? 'mid' : 'ok';
   const rwTxt = x => x == null ? '–' : x >= 24 ? '> 2 J.' : x.toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' Mon.';
@@ -212,7 +214,8 @@
     const q = $('#l-q').value.trim().toLowerCase(), f = $('#l-f').value;
     const list = ROWS.filter(r => {
       if (q && ![r.nr, r.name, r.ean].join(' ').toLowerCase().includes(q)) return false;
-      if ($('#l-mode').value !== 'all' && (r.pk || !keep(r) || hideView(r) || outAll(r))) return false;
+      if ($('#l-mode').value !== 'all' && !(isRoll(r) && r.known) && (r.pk || !keep(r) || hideView(r) || outAll(r))) return false;
+      if (f === '' && isRoll(r)) return true;
       if (f === '') return $('#l-mode').value === 'all' ? true : (r.phys || r.net || r.zq || r.sold.some(x => x));
       if (f === 'low') return r.avg > 0 && (r.rwZ ?? 99) < 2;
       if (f === 'zl') return r.zq > 0;
@@ -434,7 +437,7 @@
   };
 
   /* ---------- Lagerbestandsdatei (CSV für Excel) ---------- */
-  const fileKeep = r => r.aktiv !== false && !/^NEW-/i.test(r.nr || '') && (r.nr || r.name);
+  const fileKeep = r => r.aktiv !== false && !baumarkt(r) && (r.nr || r.name);
   function csvBlob(rowsIn, d, art) {
     const deStamp = `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())} Uhr`;
     const c = v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
