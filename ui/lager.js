@@ -69,7 +69,7 @@
  <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a href="index.html?tab=o">Offene Aufträge</a><a href="index.html?tab=s">Auftragssuche</a><a href="index.html?tab=n">Neuer Auftrag</a><a class="on" href="index.html?tab=l">Lagerbestand</a></nav>
  <div class="bar">
   <input id="l-q" placeholder="Suche: Artikel-Nr., Name, EAN …" style="width:300px">
-  <select id="l-f"><option value="">Alle mit Bestand / Zulauf</option><option value="low">Nachbestellen (Reichweite &lt; 2 Monate)</option><option value="zl">Nur mit Zulauf</option><option value="neg">Negativer Bestand</option><option value="all">Alle Artikel (auch ohne Bestand)</option></select>
+  <select id="l-f"><option value="">Alle mit Bestand / Zulauf</option><option value="low">Nachbestellen (Reichweite &lt; 2 Monate)</option><option value="zl">Nur mit Zulauf</option><option value="neg">Negativer Bestand</option><option value="all">Alle Artikel (auch inaktive, NEW-, ohne Bestand)</option></select>
   <button class="ok" id="l-new">🚚 Zulauf erfassen</button>
   <button class="sec" id="l-reload">⟳ Neu laden</button>
   <button id="l-file">📄 Lagerbestandsdatei erstellen</button><span id="l-dl"></span>
@@ -143,7 +143,7 @@
         // Ø pro Monat aus den letzten beiden vollen Monaten (falls leer: aktueller Monat hochgerechnet)
         const avg = (sl[1] + sl[2]) > 0 ? (sl[1] + sl[2]) / 2 : (dayFrac > 0.2 ? sl[0] / dayFrac : 0);
         const net = Number(s.stockNet) || 0;
-        return { vid: id, itemId: v.itemId || s.itemId, nr: v.number || '', name: (v.name || iname(v.itemId || s.itemId) || '').trim(), ean: ((v.variationBarcodes || []).find(b => b.code) || {}).code || '',
+        return { vid: id, known: !!v.id, itemId: v.itemId || s.itemId, nr: v.number || '', name: (v.name || iname(v.itemId || s.itemId) || '').trim(), ean: ((v.variationBarcodes || []).find(b => b.code) || {}).code || '',
           phys: Number(s.stockPhysical) || 0, res: Number(s.reservedStock) || 0, net, ek: Number(v.purchasePrice) || 0, pk: v.bundleType === 'bundle', aktiv: !!v.isActive,
           sold: sl, avg, zl: z, zq, rw: avg > 0 ? net / avg : null, rwZ: avg > 0 ? (net + zq) / avg : null };
       });
@@ -170,6 +170,8 @@
     Object.values(out).forEach(l => l.sort((a, b) => (a.exp || '9').localeCompare(b.exp || '9')));
     return out;
   }
+  // Standard: nur aktive Artikel, keine Baumarkt-Artikel (NEW-…), keine gelöschten Varianten
+  const keep = r => r.known && r.aktiv && !/^NEW-/i.test(r.nr);
   const late = e => e && e.slice(0, 10) < new Date().toISOString().slice(0, 10);
   const rwCls = r => r.rwZ == null ? '' : r.rwZ < 1 ? 'low' : r.rwZ < 2 ? 'mid' : 'ok';
   const rwTxt = x => x == null ? '–' : x >= 24 ? '> 2 J.' : x.toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' Mon.';
@@ -179,7 +181,7 @@
     const list = ROWS.filter(r => {
       if (q && ![r.nr, r.name, r.ean].join(' ').toLowerCase().includes(q)) return false;
       if (f === 'all') return true;
-      if (r.pk) return false;
+      if (r.pk || !keep(r)) return false;
       if (f === 'low') return r.avg > 0 && (r.rwZ ?? 99) < 2;
       if (f === 'zl') return r.zq > 0;
       if (f === 'neg') return r.phys < 0 || r.net < 0;
@@ -188,7 +190,7 @@
     const kf = { nr: r => r.nr, name: r => r.name.toLowerCase(), net: r => r.net, s0: r => r.sold[0], s1: r => r.sold[1], s2: r => r.sold[2], avg: r => r.avg, zq: r => r.zq, rw: r => r.rwZ ?? 1e9, wert: r => r.phys * r.ek };
     const g = kf[SORT.k] || kf.rw;
     list.sort((a, b) => { const x = g(a), y = g(b); return (x < y ? -1 : x > y ? 1 : 0) * SORT.d; });
-    const echt = ROWS.filter(r => !r.pk);
+    const echt = ROWS.filter(r => !r.pk && keep(r));
     $('#l-sum').innerHTML = `<div>Stück im Lager<b>${int(echt.reduce((a, r) => a + r.phys, 0))}</b></div><div>Warenwert (EK Artikel)<b>${eur(echt.reduce((a, r) => a + r.phys * r.ek, 0))}</b></div><div>Unterwegs<b>${int(echt.reduce((a, r) => a + r.zq, 0))} Stück</b></div><div>Nachbestellen<b style="color:#c00000">${echt.filter(r => r.avg > 0 && (r.rwZ ?? 99) < 2).length} Artikel</b></div><div>Negativ<b>${echt.filter(r => r.phys < 0 || r.net < 0).length}</b></div>`;
     const th = (k, t, c = '') => `<th class="${c}" data-k="${k}">${t}${SORT.k === k ? (SORT.d > 0 ? ' ▲' : ' ▼') : ''}</th>`;
     $('#l-list').innerHTML = list.length ? `<table><thead><tr>${th('nr', 'Artikel-Nr.')}${th('name', 'Name')}${th('net', 'Bestand', 'r')}${th('s0', 'Verkauft ' + M[0].label, 'r')}${th('s1', M[1].label, 'r')}${th('s2', M[2].label, 'r')}${th('avg', 'Ø / Monat', 'r')}${th('zq', 'Zulauf', 'r')}${th('rw', 'Reichweite', 'r')}${th('wert', 'Warenwert', 'r')}<th></th></tr></thead><tbody>${list.slice(0, 800).map(r => {
@@ -370,11 +372,11 @@
     const d = new Date(), stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`, deStamp = `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())} Uhr`;
     const c = v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const n = v => String(Math.round(v * 100) / 100).replace('.', ',');
-    const rows = ROWS.filter(r => r.phys || r.res || r.net).sort((a, b) => String(a.nr).localeCompare(String(b.nr), 'de', { numeric: true }));
+    const rows = ROWS.filter(r => keep(r) && (r.phys || r.res || r.net)).sort((a, b) => String(a.nr).localeCompare(String(b.nr), 'de', { numeric: true }));
     const echt = rows.filter(r => !r.pk);
-    const lines = [`Lagerbestand Lager Keycoon (${WAREHOUSE});Stand ${deStamp};Bewertung: EK aus dem Artikel`, '',
+    const lines = [`Lagerbestand Lager Keycoon (${WAREHOUSE});Stand ${deStamp};Bewertung: EK aus dem Artikel;nur aktive Artikel, ohne Baumarkt (NEW-)`, '',
       ['Artikel-Nr.', 'Artikel-ID', 'Varianten-ID', 'Name', 'EAN', 'Physischer Bestand', 'Reserviert', 'Verfügbar (netto)', 'EK netto', 'Warenwert netto', 'Zulauf', 'Hinweis'].join(';'),
-      ...rows.map(r => [c(r.nr), r.itemId, r.vid, c(r.name), c(r.ean ? '="' + r.ean + '"' : ''), r.phys, r.res, r.net, n(r.ek), n(r.pk ? 0 : r.phys * r.ek), r.zq || '', r.pk ? 'Paket (Bestand abgeleitet, nicht im Warenwert)' : r.aktiv ? '' : 'inaktiv'].join(';')),
+      ...rows.map(r => [c(r.nr), r.itemId, r.vid, c(r.name), c(r.ean ? '="' + r.ean + '"' : ''), r.phys, r.res, r.net, n(r.ek), n(r.pk ? 0 : r.phys * r.ek), r.zq || '', r.pk ? 'Paket (Bestand abgeleitet, nicht im Warenwert)' : ''].join(';')),
       '', `;;;Summe (ohne Pakete);;${echt.reduce((a, r) => a + r.phys, 0)};;;;${n(echt.reduce((a, r) => a + r.phys * r.ek, 0))};;`];
     const fname = `Lagerbestand_${stamp}.csv`;
     $('#l-dl').innerHTML = `<a class="dl" href="${URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }))}" download="${fname}">⬇ ${fname}</a>`;
