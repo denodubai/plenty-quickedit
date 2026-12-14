@@ -375,10 +375,13 @@
   }
 
   // Rechnung / Lieferschein: vorhandenes Dokument öffnen, sonst in Plenty erzeugen und öffnen
-  async function findDoc(id, type) {
+  async function findDocs(id, type) {
     const j = await api('/rest/orders/documents/find?orderId=' + id + '&type=' + type);
-    return (j.entries || []).filter(d => d.type === type).sort((a, b) => b.id - a.id)[0];
+    return (j.entries || []).filter(d => d.type === type).sort((a, b) => b.id - a.id);
   }
+  async function findDoc(id, type) { return (await findDocs(id, type))[0]; }
+  // E-Rechnung: zu einer Rechnungsnummer kann es PDF und XML geben (Vorlage PDF/A3 + Factur-X) oder nur XML
+  const isXml = d => /\.xml$/i.test((d && d.path) || '');
   function pdfModal(title) {
     const m = document.createElement('div'); m.className = 'modal';
     m.innerHTML = `<div class="box pdf"><div class="ph"><h3>${esc(title)}</h3><span class="pst">wird geladen …</span><span style="margin-left:auto;display:flex;gap:8px"><button data-p disabled>🖨 Drucken</button><a data-dl class="btnl" style="display:none">⬇ Download</a><button class="sec" data-x>✕ Schließen</button></span></div><iframe></iframe></div>`;
@@ -408,14 +411,31 @@
         for (let i = 0; i < 30 && !(d && d.status === 'done'); i++) { await new Promise(r => setTimeout(r, 1000)); d = await findDoc(id, type); st('wird erstellt … ' + (i + 1) + ' s'); }
         if (!d || d.status !== 'done') throw new Error(label + ' wurde nicht fertig erstellt' + (d ? ' (Status ' + d.status + ')' : ''));
       }
-      const r = await fetch('/rest/documents/' + d.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
+      // gleiche Rechnungsnummer: PDF zum Ansehen bevorzugen, XML (E-Rechnung) zusätzlich anbieten
+      let sib = [d];
+      if (type === 'invoice' && d.numberWithPrefix) {
+        for (let i = 0; i < 6; i++) {
+          sib = (await findDocs(id, type)).filter(x => x.numberWithPrefix === d.numberWithPrefix && x.status === 'done');
+          if (sib.some(x => !isXml(x)) || !sib.some(isXml)) break;
+          await new Promise(r => setTimeout(r, 1000));
+        }
+        if (!sib.length) sib = [d];
+      }
+      const pdfD = sib.find(x => !isXml(x)), xmlD = sib.find(isXml);
+      const view = pdfD || d, viewXml = isXml(view);
+      const r = await fetch('/rest/documents/' + view.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
       if (!r.ok) throw new Error('Download ' + r.status);
-      const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: 'application/pdf' }));
+      const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: viewXml ? 'text/xml' : 'application/pdf' }));
       const fr = m.querySelector('iframe'); fr.src = url;
-      st(d.numberWithPrefix ? 'Nr. ' + d.numberWithPrefix : '');
-      const pb = m.querySelector('[data-p]'); pb.disabled = false;
+      st((d.numberWithPrefix ? 'Nr. ' + d.numberWithPrefix : '') + (xmlD ? (pdfD ? ' · E-Rechnung: PDF + XML' : ' · E-Rechnung: nur XML') : ''));
+      const pb = m.querySelector('[data-p]'); pb.disabled = viewXml;
       pb.onclick = () => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { window.open(url, '_blank'); } };
-      const dl = m.querySelector('[data-dl]'); dl.href = url; dl.download = `${type === 'invoice' ? 'Rechnung' : 'Lieferschein'}_${id}.pdf`; dl.style.display = '';
+      const base = `${type === 'invoice' ? 'Rechnung' : 'Lieferschein'}_${d.numberWithPrefix || id}`;
+      const dl = m.querySelector('[data-dl]'); dl.href = url; dl.download = base + (viewXml ? '.xml' : '.pdf'); dl.textContent = viewXml ? '⬇ XML' : '⬇ PDF'; dl.style.display = '';
+      if (xmlD && pdfD) {
+        const xr = await fetch('/rest/documents/' + xmlD.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
+        if (xr.ok) { const xu = URL.createObjectURL(new Blob([await xr.arrayBuffer()], { type: 'application/xml' })); const a = document.createElement('a'); a.className = 'btnl'; a.href = xu; a.download = base + '.xml'; a.textContent = '⬇ XML (E-Rechnung)'; dl.after(a); }
+      }
       btn.className = 'doc has'; btn.title = label + ' ' + (d.numberWithPrefix || '') + ' öffnen';
       stat(`✔ ${label} ${d.numberWithPrefix || ''} für ${id}`);
     } catch (e) {

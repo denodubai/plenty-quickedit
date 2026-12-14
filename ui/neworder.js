@@ -1,4 +1,4 @@
-/* Keycoon – Reiter „Neuer Auftrag“ (v0.7, 30.11.2026)
+/* Keycoon – Reiter „Neuer Auftrag“ (v0.7.2, 14.12.2026 – E-Rechnung ZUGFeRD)
    Eine Maske statt vieler Plenty-Schritte:
    1. Kunde suchen ODER neu anlegen (Firma + Ansprechpartner + Rechnungs-/Lieferadresse)
    2. Artikel hinzufügen (Suche nach Nummer/Name, Menge, Preis, Rabatt)
@@ -86,6 +86,13 @@
 #kn .lockhint{background:#fff6c7;border:1px solid #e0b000;color:#5a4300;border-radius:6px;padding:7px 10px;font-weight:600;margin-bottom:8px}
 #kn .done{background:#e8f5ee;border:2px solid #2e9a6b}
 #kn .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+#kn .erech{display:flex;gap:8px;align-items:center;margin-top:10px;padding:8px 10px;border:2px solid #b9c4ca;border-radius:6px;font-size:13px;color:#1d2a33;cursor:pointer}
+#kn .erech.on{border-color:#5b3fa8;background:#f1ecfb}
+#kn .erech input{width:auto;margin:0}
+#kn .ebadge{display:inline-block;background:#5b3fa8;color:#fff;border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;margin-left:6px}
+#kn .erow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:6px 8px;border-radius:5px;background:#f5f7f8}
+#kn .erow.on{background:#f1ecfb}
+#kn .erow button{padding:4px 10px;font-size:12px}
 </style>
 <div id="kn">
  <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a href="index.html?tab=o">Aufträge</a><a class="on" href="index.html?tab=n">Neuer Auftrag</a></nav>
@@ -103,6 +110,7 @@
     <div class="row"><div class="xs"><label>Anrede</label><select id="n-gender"><option value="">–</option><option value="male">Herr</option><option value="female">Frau</option><option value="diverse">Divers</option></select></div><div><label>Vorname</label><input id="n-vn"></div><div><label>Nachname</label><input id="n-nn"></div></div>
     <div class="row"><div><label>E-Mail *</label><input id="n-mail" type="email"></div><div><label>Telefon</label><input id="n-tel"></div></div>
     <div class="row"><div><label>Kundenklasse</label><select id="n-class"></select></div><div class="s"><label>Zahlungsziel (Tage)</label><input id="n-ziel" value="14"></div><div class="s"><label>Valuta (Tage)</label><input id="n-valuta" value="14"></div></div>
+    <label class="erech" id="n-erech-l"><input type="checkbox" id="n-erech"><span><b>E-Rechnung (ZUGFeRD)</b> – Rechnung wird als PDF + XML erstellt (nur Firmenkunden)</span></label>
    </div>
    <div id="k-sel"></div>
   </div>
@@ -164,6 +172,14 @@
   $('#f-pay').innerHTML = PAYS.map(p => `<option value="${p.id}"${p.paymentKey === 'INVOICE' ? ' selected' : ''}>${esc(PAYNAME[p.paymentKey] || p.name)}</option>`).join('');
   $('#f-ship').innerHTML = SHIPS.map(s => `<option value="${s.id}">${esc(s.backendName)}</option>`).join('');
   $('#n-class').innerHTML = Object.entries(CLASSES).map(([id, n]) => `<option value="${id}"${id == 2 ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  // E-Rechnung: Kundenklasse „ZUGFeRD-Format …“ → Plenty nimmt dafür automatisch die E-Rechnungs-Vorlage (426)
+  const ZUG = Number(Object.keys(CLASSES).find(id => /zugferd|e-?rechnung/i.test(CLASSES[id]))) || 0;
+  const B2B = CLASSES[2] ? 2 : Number(Object.keys(CLASSES)[0]) || 1;
+  const isZug = cid => !!ZUG && Number(cid) === ZUG;
+  const syncErech = () => { const on = isZug($('#n-class').value); $('#n-erech').checked = on; $('#n-erech-l').classList.toggle('on', on); };
+  if (!ZUG) $('#n-erech-l').style.display = 'none';
+  $('#n-erech').onchange = () => { $('#n-class').value = String($('#n-erech').checked ? ZUG : B2B); syncErech(); };
+  $('#n-class').addEventListener('change', syncErech);
   const ctryOpts = sel => Object.entries(CTRY).map(([id, iso]) => [id, CNAME(iso) + ' (' + iso + ')']).sort((a, b) => a[1].localeCompare(b[1], 'de')).map(([id, n]) => `<option value="${id}"${id == sel ? ' selected' : ''}>${esc(n)}</option>`).join('');
   let ORDER = null, EDIT = false;
   const markSt = sel => sel && sel.classList.toggle('st5', sel.value === '5');
@@ -235,7 +251,7 @@
       box.innerHTML = list.map(c => {
         const comp = (c.accounts || []).map(a => a.companyName).filter(Boolean).join(', ');
         const mail = c.email || ((c.options || []).find(o => o.typeId == 2) || {}).value || '';
-        return `<div class="hit" data-id="${c.id}"><b>${esc(comp || ((c.firstName || '') + ' ' + (c.lastName || '')).trim() || '(ohne Name)')}</b>${comp && (c.firstName || c.lastName) ? ' · ' + esc(c.firstName + ' ' + c.lastName) : ''}<br><small>Kunde ${c.id}${mail ? ' · ' + esc(mail) : ''}${c.lastOrderAt ? ' · letzte Bestellung ' + esc(c.lastOrderAt.slice(0, 10)) : ''}</small></div>`;
+        return `<div class="hit" data-id="${c.id}"><b>${esc(comp || ((c.firstName || '') + ' ' + (c.lastName || '')).trim() || '(ohne Name)')}</b>${comp && (c.firstName || c.lastName) ? ' · ' + esc(c.firstName + ' ' + c.lastName) : ''}${isZug(c.classId) ? '<span class="ebadge">E-Rechnung</span>' : ''}<br><small>Kunde ${c.id}${mail ? ' · ' + esc(mail) : ''}${c.lastOrderAt ? ' · letzte Bestellung ' + esc(c.lastOrderAt.slice(0, 10)) : ''}</small></div>`;
       }).join('');
       box.querySelectorAll('.hit[data-id]').forEach(h => h.onclick = () => pickCustomer(list.find(c => c.id == h.dataset.id)));
     } catch (e) { box.innerHTML = '<div class="hit err">' + esc(e.message) + '</div>'; }
@@ -249,10 +265,11 @@
     const acc = (c.accounts || [])[0] || null;
     const ziel = acc ? acc.timeForPaymentAllowedDays : c.timeForPaymentAllowedDays;
     const valuta = acc ? acc.valuta : c.valuta;
-    CUST = { contactId: c.id, accountId: acc ? acc.id : null, name: comp || (c.firstName + ' ' + c.lastName).trim(), email: mail, billId: b.id || null, shipId: s.id || null, bill: b, ship: s, ziel: Number(ziel) || 0, valuta: Number(valuta) || 0 };
+    CUST = { contactId: c.id, accountId: acc ? acc.id : null, name: comp || (c.firstName + ' ' + c.lastName).trim(), email: mail, billId: b.id || null, shipId: s.id || null, bill: b, ship: s, ziel: Number(ziel) || 0, valuta: Number(valuta) || 0, classId: Number(c.classId) || 0 };
     $('#k-sel').innerHTML = `<div class="sel"><b>✔ ${esc(CUST.name || 'Kunde ' + c.id)}</b> <span class="muted">· Kunde ${c.id}${mail ? ' · ' + esc(mail) : ''}</span> <a href="#" id="k-clear" style="float:right">ändern</a>
       <div class="row" id="e-terms" style="margin-top:6px"><div class="s"><label>Zahlungsziel (Tage)</label><input id="e-ziel" value="${CUST.ziel || ''}" placeholder="z. B. 14"${CUST.ziel ? '' : ' class="bad"'}></div><div class="s"><label>Valuta (Tage)</label><input id="e-valuta" value="${CUST.valuta || ''}" placeholder="z. B. 14"${CUST.valuta ? '' : ' class="bad"'}></div><div style="align-self:end" class="muted">${acc ? 'gespeichert bei Firma „' + esc(acc.companyName) + '“' : 'gespeichert beim Kontakt'}${CUST.ziel ? '' : ' · <b style="color:#c00000">noch nicht hinterlegt</b>'}</div></div></div>`;
     root.querySelectorAll('#e-ziel,#e-valuta').forEach(i => i.oninput = () => i.classList.toggle('bad', !(num(i.value) > 0)));
+    if (ZUG) { const er = document.createElement('div'); er.id = 'e-erech'; $('#k-sel .sel').appendChild(er); renderErech(); }
     $('#k-clear').onclick = e => { e.preventDefault(); CUST = null; $('#k-sel').innerHTML = ''; $('#a-form').style.display = 'none'; $('#a-hint').style.display = ''; $('#k-q').focus(); gate(); };
     gate(); payTerms();
     $('#a-hint').style.display = 'none'; $('#a-form').style.display = '';
@@ -261,6 +278,29 @@
     $('#a-same').checked = same; $('#a-shipwrap').style.display = same ? 'none' : '';
     if (!same) addrForm($('#a-ship'), s); else $('#a-ship').innerHTML = '';
     $('#a-shipmailwrap').style.display = same ? '' : 'none'; $('#a-shipmail').value = '';
+  }
+
+  // E-Rechnung beim bestehenden Kunden anzeigen und umstellen (Kundenklasse am Kontakt)
+  function renderErech() {
+    const el = $('#e-erech'); if (!el || !CUST) return;
+    const on = isZug(CUST.classId);
+    el.className = 'erow' + (on ? ' on' : '');
+    el.innerHTML = on
+      ? `<b>📄 E-Rechnung (ZUGFeRD): ja</b><span class="muted">– Rechnung als PDF + XML</span><button class="sec" id="e-erech-b" style="margin-left:auto">auf normale Rechnung umstellen</button>`
+      : `<span>Rechnung: normale PDF <span class="muted">(Klasse ${esc(CLASSES[CUST.classId] || CUST.classId || '–')})</span></span><button id="e-erech-b" style="margin-left:auto;background:#5b3fa8">auf E-Rechnung (ZUGFeRD) umstellen</button>`;
+    $('#e-erech-b').onclick = async () => {
+      const to = on ? B2B : ZUG;
+      if (!confirm(on ? 'Kunde ' + CUST.contactId + ' wieder auf normale PDF-Rechnung umstellen?\n(Kundenklasse „' + (CLASSES[B2B] || B2B) + '“)' : 'Kunde ' + CUST.contactId + ' auf E-Rechnung (ZUGFeRD) umstellen?\nAlle künftigen Rechnungen kommen dann als E-Rechnung.')) return;
+      try {
+        busy('Stelle Kunden um …', CLASSES[to] || to);
+        await api('/rest/accounts/contacts/' + CUST.contactId, { method: 'PUT', body: JSON.stringify({ classId: to }) });
+        const chk = await api('/rest/accounts/contacts/' + CUST.contactId);
+        busy(false);
+        CUST.classId = Number(chk.classId) || to;
+        if (CUST.classId !== to) throw new Error('Plenty hat die Kundenklasse nicht übernommen');
+        renderErech();
+      } catch (e) { busy(false); alert('Fehler: ' + e.message); }
+    };
   }
 
   /* ---------- Sperre: erst Kunde, dann Artikel ---------- */
@@ -388,7 +428,7 @@
     busy('Lege Adressen an …');
     const billId = await createAddress(contactId, bill, 1, mail);
     const shipId = ship ? await createAddress(contactId, ship, 2, mail) : await createAddress(contactId, bill, 2, mail);
-    return { contactId, name: firma || ($('#n-vn').value + ' ' + $('#n-nn').value).trim(), email: mail, billId, shipId, linkWarn };
+    return { contactId, name: firma || ($('#n-vn').value + ' ' + $('#n-nn').value).trim(), email: mail, billId, shipId, linkWarn, classId: Number(c.classId) || Number($('#n-class').value) || 1 };
   }
   async function saveExistingAddress(id, a) {
     if (!id) return;
@@ -406,7 +446,7 @@
     if (!ship && bill && shipMail && shipMail !== bill.email) ship = Object.assign({}, bill, { email: shipMail });
     const errs = [];
     if (MODE === 'find' && !CUST) errs.push('Kein Kunde gewählt.');
-    if (MODE === 'new') { if (!$('#n-mail').value.trim()) errs.push('E-Mail fehlt.'); if (!$('#n-firma').value.trim() && !$('#n-nn').value.trim()) errs.push('Firma oder Nachname fehlt.'); }
+    if (MODE === 'new') { if (!$('#n-mail').value.trim()) errs.push('E-Mail fehlt.'); if (!$('#n-firma').value.trim() && !$('#n-nn').value.trim()) errs.push('Firma oder Nachname fehlt.'); if ($('#n-erech').checked && !$('#n-firma').value.trim()) errs.push('E-Rechnung gibt es nur für Firmenkunden – bitte Firma eintragen.'); }
     if (bill) errs.push(...addrErrors(bill, 'Rechnung')); else errs.push('Adresse fehlt.');
     if (ship) errs.push(...addrErrors(ship, 'Lieferung'));
     if (!POS.length) errs.push('Keine Artikel.');
@@ -496,12 +536,16 @@
     if (ORDER && ORDER.id === id) { ORDER.stale = ORDER.stale || {}; ORDER.stale[type] = true; }
     return ensureDoc(id, type);
   }
-  async function showPdf(d, title, regen) {
+  const isXmlDoc = d => /\.xml$/i.test((d && d.path) || '');
+  async function showPdf(d, title, regen, xmlD) {
+    const xml = isXmlDoc(d);
     const r = await fetch('/rest/documents/' + d.id, { headers: { Authorization: 'Bearer ' + TOKEN } });
     if (!r.ok) throw new Error('Download ' + r.status);
-    const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: 'application/pdf' }));
+    const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: xml ? 'text/xml' : 'application/pdf' }));
+    let xurl = '';
+    if (xmlD && xmlD.id !== d.id) { const xr = await fetch('/rest/documents/' + xmlD.id, { headers: { Authorization: 'Bearer ' + TOKEN } }); if (xr.ok) xurl = URL.createObjectURL(new Blob([await xr.arrayBuffer()], { type: 'application/xml' })); }
     const m = document.createElement('div'); m.className = 'modal';
-    m.innerHTML = `<div class="box"><div class="ph"><h3 style="margin:0">${esc(title)}</h3><span class="muted">${esc(d.numberWithPrefix || '')}</span><span style="margin-left:auto;display:flex;gap:8px">${regen ? '<button class="warn" data-r title="Aktuelles PDF archivieren und mit den aktuellen Auftragsdaten neu erstellen">🗂 Archivieren &amp; neu erstellen</button>' : ''}<button data-p>🖨 Drucken</button><a class="btnl" href="${url}" download="${esc(title)}.pdf" style="padding:7px 13px;border-radius:5px;background:#45606d;color:#fff;text-decoration:none">⬇ Download</a><button class="sec" data-x>✕ Schließen</button></span></div><iframe src="${url}"></iframe></div>`;
+    m.innerHTML = `<div class="box"><div class="ph"><h3 style="margin:0">${esc(title)}</h3><span class="muted">${esc(d.numberWithPrefix || '')}${xml ? ' · E-Rechnung (nur XML)' : xurl ? ' · E-Rechnung: PDF + XML' : ''}</span><span style="margin-left:auto;display:flex;gap:8px">${regen ? '<button class="warn" data-r title="Aktuelles PDF archivieren und mit den aktuellen Auftragsdaten neu erstellen">🗂 Archivieren &amp; neu erstellen</button>' : ''}${xml ? '' : '<button data-p>🖨 Drucken</button>'}<a class="btnl" href="${url}" download="${esc(title)}.${xml ? 'xml' : 'pdf'}" style="padding:7px 13px;border-radius:5px;background:#45606d;color:#fff;text-decoration:none">⬇ ${xml ? 'XML' : 'PDF'}</a>${xurl ? `<a class="btnl" href="${xurl}" download="${esc(title)}.xml" style="padding:7px 13px;border-radius:5px;background:#5b3fa8;color:#fff;text-decoration:none">⬇ XML (E-Rechnung)</a>` : ''}<button class="sec" data-x>✕ Schließen</button></span></div><iframe src="${url}"></iframe></div>`;
     $('#kn').appendChild(m);
     m.querySelector('[data-x]').onclick = () => m.remove();
     m.onclick = e => { if (e.target === m) m.remove(); };
@@ -511,11 +555,12 @@
       try { busy('PDF wird archiviert und neu erstellt …'); const nd = await regen(); busy(false); await showPdf(nd, title, regen); }
       catch (e) { busy(false); alert('Fehler: ' + e.message); }
     };
-    m.querySelector('[data-p]').onclick = () => { try { m.querySelector('iframe').contentWindow.print(); } catch (e) { window.open(url, '_blank'); } };
+    if (m.querySelector('[data-p]')) m.querySelector('[data-p]').onclick = () => { try { m.querySelector('iframe').contentWindow.print(); } catch (e) { window.open(url, '_blank'); } };
   }
   /* ---------- Bearbeiten nach dem Erstellen ---------- */
   async function mapItems() {
-    const o = await api('/rest/orders/' + ORDER.id + '?with[]=orderItems.amounts');
+    const o = await api('/rest/orders/' + ORDER.id + '?with[]=orderItems.amounts&with[]=amounts');
+    ORDER.isNet = !!((o.amounts || [])[0] || {}).isNet;
     const its = (o.orderItems || []).filter(i => i.typeId === 1);
     ORDER.itemIds = its.map(i => i.id);
     const used = new Set();
@@ -577,6 +622,7 @@
       ${ORDER.pre ? '<div>Zahlungsart: <b>Vorkasse</b></div>' : `<div>Zahlungsziel: <b>${cust.ziel != null ? cust.ziel : Math.round(num($('#n-ziel').value))} Tage</b> · Valuta <b>${cust.valuta != null ? cust.valuta : Math.round(num($('#n-valuta').value))} Tage</b></div>`}
       <div>Kunde: <b>${esc(cust.name)}</b> (Kunde ${cust.contactId})${cust.email ? ' · ' + esc(cust.email) : ''}</div>
       ${cust.linkWarn ? `<div class="err" style="margin-top:6px">${esc(cust.linkWarn)}</div>` : ''}
+      ${isOffer || !ZUG ? '' : isZug(cust.classId) ? `<div>Rechnung: <b style="color:#5b3fa8">📄 E-Rechnung (ZUGFeRD) – PDF + XML</b></div>${ORDER.isNet ? '<div class="err">⚠ Netto-Auftrag (steuerfrei): Für Netto ist noch keine E-Rechnungs-Vorlage eingerichtet – Plenty erstellt eine normale PDF-Rechnung.</div>' : ''}` : '<div>Rechnung: normale PDF</div>'}
       <div class="actions">
         <button id="d-pdf">📄 ${dname} anzeigen</button>
         ${isOffer ? '' : '<button class="sec" id="d-inv">🧾 Rechnung anzeigen</button>'}
@@ -590,7 +636,22 @@
     box.scrollIntoView({ behavior: 'smooth' });
     const dm = (t, c) => box.querySelector('#d-msg').innerHTML = `<span class="${c || ''}">${t}</span>`;
     box.querySelector('#d-pdf').onclick = async () => { try { busy(dname + ' wird erstellt …'); const d = await ensureDoc(order.id, dtype); busy(false); await showPdf(d, dname + ' ' + order.id, () => regenDoc(order.id, dtype)); } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); } };
-    if (box.querySelector('#d-inv')) box.querySelector('#d-inv').onclick = async () => { try { busy('Rechnung wird erstellt …'); const d = await ensureDoc(order.id, 'invoice'); busy(false); await showPdf(d, 'Rechnung ' + order.id); } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); } };
+    if (box.querySelector('#d-inv')) box.querySelector('#d-inv').onclick = async () => {
+      try {
+        busy('Rechnung wird erstellt …'); const d = await ensureDoc(order.id, 'invoice');
+        // E-Rechnung: zur gleichen Rechnungsnummer PDF + XML – PDF zeigen, XML als Download dazu
+        let sib = [d];
+        for (let i = 0; i < 6 && d.numberWithPrefix; i++) {
+          const j = await api('/rest/orders/documents/find?orderId=' + order.id + '&type=invoice');
+          sib = (j.entries || []).filter(x => x.type === 'invoice' && x.status === 'done' && x.numberWithPrefix === d.numberWithPrefix);
+          if (sib.some(x => !isXmlDoc(x)) || !sib.some(isXmlDoc)) break;
+          await new Promise(r => setTimeout(r, 1000));
+        }
+        if (!sib.length) sib = [d];
+        busy(false);
+        await showPdf(sib.find(x => !isXmlDoc(x)) || d, 'Rechnung ' + order.id, null, sib.find(isXmlDoc));
+      } catch (e) { busy(false); dm('✖ ' + esc(e.message), 'err'); }
+    };
     if (!isOffer) {
       const stName = id => { const x = STATUSES.find(y => String(y.id) === String(id)); return id + ' | ' + String(x ? x.name : '').replace(/^\s*[\d.]+\s*\|\s*/, ''); };
       const cur = String(ORDER.status || $('#f-status').value);
@@ -645,7 +706,7 @@
   function reset() {
     ORDER = null; EDIT = false; fillStatus(); payTerms(); applyState();
     CUST = null; POS = []; renderPos();
-    ['#k-q', '#n-firma', '#n-vat', '#n-vn', '#n-nn', '#n-mail', '#n-tel', '#f-ref', '#f-note', '#f-doctext'].forEach(s => $(s).value = ''); $('#n-ziel').value = '14'; $('#n-valuta').value = '14';
+    ['#k-q', '#n-firma', '#n-vat', '#n-vn', '#n-nn', '#n-mail', '#n-tel', '#f-ref', '#f-note', '#f-doctext'].forEach(s => $(s).value = ''); $('#n-ziel').value = '14'; $('#n-valuta').value = '14'; $('#n-class').value = String(B2B); syncErech();
     $('#p-ship').value = '0'; $('#p-shipn').value = '0,00'; $('#k-sel').innerHTML = ''; $('#k-hits').style.display = 'none';
     $('#a-form').style.display = MODE === 'new' ? '' : 'none'; $('#a-hint').style.display = MODE === 'new' ? 'none' : '';
     if (MODE === 'new') addrForm($('#a-bill'), { countryId: 1 });
