@@ -73,7 +73,7 @@
   <select id="l-f"><option value="">Alle mit Bestand / Zulauf</option><option value="low">Nachbestellen (Reichweite &lt; 2 Monate)</option><option value="zl">Nur mit Zulauf</option><option value="neg">Negativer Bestand</option><option value="all">Alle Artikel (auch inaktive, NEW-, ohne Bestand)</option></select>
   <button class="ok" id="l-new">🚚 Zulauf erfassen</button>
   <button class="sec" id="l-reload">⟳ Neu laden</button><button class="sec" id="l-grp" title="Nach Produktgruppen und Größe sortieren">☰ Gruppen</button>
-  <button id="l-file">📄 Lagerbestandsdatei erstellen</button><span id="l-dl"></span>
+  <button class="warn" id="l-save" title="Aktuellen Stand in Plenty ablegen (mit Datum und Uhrzeit)">💾 Stand speichern</button><button id="l-file">📄 Datei jetzt herunterladen</button><span id="l-dl"></span>
   <span id="l-info" style="color:#cfe0e8"></span>
  </div>
  <div class="wrap">
@@ -89,6 +89,7 @@
    <div class="row" style="margin-top:10px"><button class="ok" id="f-save">💾 Zulauf speichern</button><button class="sec" id="f-cancel">Abbrechen</button></div>
    <div class="msg" id="f-msg"></div>
   </div>
+  <div class="card" id="s-card"><div style="display:flex;align-items:center;gap:10px;cursor:pointer" id="s-head"><h2 style="margin:0">📁 Gespeicherte Lagerbestände</h2><span class="muted" id="s-cnt"></span><span class="muted" style="margin-left:auto" id="s-tog">▼ anzeigen</span></div><div id="s-list" style="display:none;margin-top:10px"></div></div>
   <div class="sum" id="l-sum"></div>
   <div class="card" style="padding:0"><div id="l-list" style="padding:12px" class="muted">lade Bestand, Verkäufe und Zulauf …</div></div>
  </div>
@@ -395,20 +396,71 @@
   };
 
   /* ---------- Lagerbestandsdatei (CSV für Excel) ---------- */
+  const fileKeep = r => r.aktiv !== false && !/^NEW-/i.test(r.nr || '') && (r.nr || r.name);
+  function csvBlob(rowsIn, d, art) {
+    const deStamp = `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())} Uhr`;
+    const c = v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const n = v => String(Math.round((Number(v) || 0) * 100) / 100).replace('.', ',');
+    const rows = rowsIn.filter(r => fileKeep(r) && (r.phys || r.res || r.net)).sort((a, b) => String(a.nr).localeCompare(String(b.nr), 'de', { numeric: true }));
+    const echt = rows.filter(r => !r.pk);
+    const lines = [`Lagerbestand Lager Keycoon (${WAREHOUSE});Stand ${deStamp}${art ? ' (' + art + ')' : ''};Bewertung: EK aus dem Artikel;nur aktive Artikel, ohne Baumarkt (NEW-)`, '',
+      ['Artikel-Nr.', 'Artikel-ID', 'Varianten-ID', 'Name', 'EAN', 'Physischer Bestand', 'Reserviert', 'Verfügbar (netto)', 'EK netto', 'Warenwert netto', 'Zulauf', 'Hinweis'].join(';'),
+      ...rows.map(r => [c(r.nr), r.itemId || '', r.vid, c(r.name), c(r.ean ? '="' + r.ean + '"' : ''), r.phys, r.res, r.net, n(r.ek), n(r.pk ? 0 : r.phys * r.ek), r.zq || '', r.pk ? 'Paket (Bestand abgeleitet, nicht im Warenwert)' : ''].join(';')),
+      '', `;;;Summe (ohne Pakete);;${echt.reduce((a, r) => a + r.phys, 0)};;;;${n(echt.reduce((a, r) => a + r.phys * r.ek, 0))};;`];
+    return new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  }
+  const stampOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
   $('#l-file').onclick = () => {
     if (!ROWS.length) return;
-    const d = new Date(), stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`, deStamp = `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())} Uhr`;
-    const c = v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const n = v => String(Math.round(v * 100) / 100).replace('.', ',');
-    const rows = ROWS.filter(r => keep(r) && (r.phys || r.res || r.net)).sort((a, b) => String(a.nr).localeCompare(String(b.nr), 'de', { numeric: true }));
-    const echt = rows.filter(r => !r.pk);
-    const lines = [`Lagerbestand Lager Keycoon (${WAREHOUSE});Stand ${deStamp};Bewertung: EK aus dem Artikel;nur aktive Artikel, ohne Baumarkt (NEW-)`, '',
-      ['Artikel-Nr.', 'Artikel-ID', 'Varianten-ID', 'Name', 'EAN', 'Physischer Bestand', 'Reserviert', 'Verfügbar (netto)', 'EK netto', 'Warenwert netto', 'Zulauf', 'Hinweis'].join(';'),
-      ...rows.map(r => [c(r.nr), r.itemId, r.vid, c(r.name), c(r.ean ? '="' + r.ean + '"' : ''), r.phys, r.res, r.net, n(r.ek), n(r.pk ? 0 : r.phys * r.ek), r.zq || '', r.pk ? 'Paket (Bestand abgeleitet, nicht im Warenwert)' : ''].join(';')),
-      '', `;;;Summe (ohne Pakete);;${echt.reduce((a, r) => a + r.phys, 0)};;;;${n(echt.reduce((a, r) => a + r.phys * r.ek, 0))};;`];
-    const fname = `Lagerbestand_${stamp}.csv`;
-    $('#l-dl').innerHTML = `<a class="dl" href="${URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }))}" download="${fname}">⬇ ${fname}</a>`;
+    const d = new Date(), fname = `Lagerbestand_${stampOf(d)}.csv`;
+    $('#l-dl').innerHTML = `<a class="dl" href="${URL.createObjectURL(csvBlob(ROWS, d))}" download="${fname}">⬇ ${fname}</a>`;
   };
+
+  /* ---------- Gespeicherte Stände (Plugin-Speicher in Plenty, privat) ---------- */
+  const SNAP = '/rest/keycoon/lager/snapshots';
+  const artTxt = k => /monatsende-nachgeholt/.test(k) ? 'Monatsende (nachgeholt)' : /monatsende/.test(k) ? 'Monatsende (automatisch)' : /server/.test(k) ? 'Server-Test' : 'Manuell gespeichert';
+  const keyDate = k => { const m = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})/.exec(k); return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : new Date(); };
+  async function loadSnaps() {
+    try {
+      const j = await api(SNAP);
+      const l = j.snapshots || [];
+      $('#s-cnt').textContent = l.length ? `${l.length} Stände · letzter ${keyDate(l[0].key).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}` : 'noch keine';
+      $('#s-list').innerHTML = l.length ? `<table><thead><tr><th>Datum</th><th>Art</th><th></th></tr></thead><tbody>${l.map(x => `<tr><td>${keyDate(x.key).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}</td><td>${artTxt(x.key)}</td><td><button class="sm" data-k="${esc(x.key)}">⬇ CSV herunterladen</button></td></tr>`).join('')}</tbody></table>` : '<div class="muted">Noch nichts gespeichert. Oben „💾 Stand speichern“ klicken – am Monatsende speichert Plenty automatisch (23 Uhr).</div>';
+      $('#s-list').querySelectorAll('button[data-k]').forEach(b => b.onclick = () => downloadSnap(b.dataset.k, b));
+      $('#l-save').disabled = false;
+    } catch (e) {
+      $('#s-cnt').textContent = /404/.test(e.message) ? '– Ablage noch nicht aktiv (Plugin neu bereitstellen)' : '– ' + e.message;
+      $('#s-list').innerHTML = '<div class="muted">Die Ablage in Plenty läuft über den Serverteil des Plugins. Bis er bereitgestellt ist, geht nur „Datei jetzt herunterladen“.</div>';
+      $('#l-save').disabled = true;
+    }
+  }
+  async function downloadSnap(key, btn) {
+    btn.disabled = true;
+    try {
+      const j = await api(SNAP.replace(/s$/, '') + '?key=' + encodeURIComponent(key));
+      const byVid = {}; ROWS.forEach(r => byVid[r.vid] = r);
+      // vom Server erzeugte Stände haben evtl. keine Namen/EAN → aus den aktuellen Artikeldaten ergänzen
+      const rows = (j.rows || []).map(r => { const c = byVid[r.vid] || {}; return { ...r, name: r.name || c.name || '', ean: r.ean || c.ean || '', nr: r.nr || c.nr || '', itemId: r.itemId || c.itemId }; });
+      const d = keyDate(key);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(csvBlob(rows, d, artTxt(key))); a.download = `Lagerbestand_${stampOf(d)}_${/monatsende/.test(key) ? 'Monatsende' : 'manuell'}.csv`; document.body.appendChild(a); a.click(); a.remove();
+    } catch (e) { alert('Download: ' + e.message); }
+    btn.disabled = false;
+  }
+  $('#s-head').onclick = () => { const v = $('#s-list').style.display === 'none'; $('#s-list').style.display = v ? '' : 'none'; $('#s-tog').textContent = v ? '▲ ausblenden' : '▼ anzeigen'; };
+  $('#l-save').onclick = async () => {
+    if (!ROWS.length) return;
+    if (!confirm('Aktuellen Lagerbestand jetzt mit Datum und Uhrzeit in Plenty speichern?')) return;
+    $('#l-save').disabled = true;
+    try {
+      const rows = ROWS.filter(r => r.known && (r.phys || r.res || r.net)).map(r => ({ vid: r.vid, itemId: r.itemId, nr: r.nr, name: r.name, ean: r.ean, phys: r.phys, res: r.res, net: r.net, ek: r.ek, pk: r.pk, aktiv: r.aktiv, zq: r.zq }));
+      const j = await api(SNAP, { method: 'POST', body: JSON.stringify({ art: 'manuell', rows }) });
+      await loadSnaps();
+      $('#s-list').style.display = ''; $('#s-tog').textContent = '▲ ausblenden';
+      alert('✔ Gespeichert: ' + (j.key || ''));
+    } catch (e) { alert('Speichern fehlgeschlagen: ' + e.message); }
+    $('#l-save').disabled = false;
+  };
+  loadSnaps();
 
   load();
 })();

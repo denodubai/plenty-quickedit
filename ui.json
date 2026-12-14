@@ -15,16 +15,28 @@
             "entryPoint": "index.html?tab=c"
         },
         {
-            "label": "Keycoon · Aufträge",
+            "label": "Keycoon · Offene Aufträge",
             "menu": "item/keycoon",
             "urlKey": "keycoon-auftraege",
             "entryPoint": "index.html?tab=o"
+        },
+        {
+            "label": "Keycoon · Auftragssuche",
+            "menu": "item/keycoon",
+            "urlKey": "keycoon-auftragssuche",
+            "entryPoint": "index.html?tab=s"
         },
         {
             "label": "Keycoon · Neuer Auftrag",
             "menu": "item/keycoon",
             "urlKey": "keycoon-neuer-auftrag",
             "entryPoint": "index.html?tab=n"
+        },
+        {
+            "label": "Keycoon · Lagerbestand",
+            "menu": "item/keycoon",
+            "urlKey": "keycoon-lagerbestand",
+            "entryPoint": "index.html?tab=l"
         }
     ]
 }
