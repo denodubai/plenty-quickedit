@@ -95,7 +95,7 @@
 #kn .erow button{padding:4px 10px;font-size:12px}
 </style>
 <div id="kn">
- <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a href="index.html?tab=o">Offene Aufträge</a><a href="index.html?tab=s">Auftragssuche</a><a class="on" href="index.html?tab=n">Neuer Auftrag</a></nav>
+ <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a href="index.html?tab=o">Offene Aufträge</a><a href="index.html?tab=s">Auftragssuche</a><a class="on" href="index.html?tab=n">Neuer Auftrag</a><a href="index.html?tab=l">Lagerbestand</a></nav>
  <div class="wrap"><div class="grid">
 
   <div class="card" id="c-kunde">

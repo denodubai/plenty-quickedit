@@ -64,7 +64,7 @@
 #ks .err{color:#c00000}
 </style>
 <div id="ks">
- <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a href="index.html?tab=o">Offene Aufträge</a><a class="on" href="index.html?tab=s">Auftragssuche</a><a href="index.html?tab=n">Neuer Auftrag</a></nav>
+ <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a href="index.html?tab=o">Offene Aufträge</a><a class="on" href="index.html?tab=s">Auftragssuche</a><a href="index.html?tab=n">Neuer Auftrag</a><a href="index.html?tab=l">Lagerbestand</a></nav>
  <div class="bar">
   <div><label>Suche (Auftrags-Nr., Bestell-Nr., Rechnungs-Nr., Kunden-Nr., Name, Firma, E-Mail)</label><input id="s-q" placeholder="leer = alle Aufträge im Zeitraum"></div>
   <div><label>Zeitraum</label><select id="s-time"><option value="0">Heute</option><option value="7">7 Tage</option><option value="30" selected>30 Tage</option><option value="m0">Dieser Monat</option><option value="m1">Letzter Monat</option><option value="m2">Vorletzter Monat</option><option value="90">90 Tage</option><option value="365">1 Jahr</option><option value="-1">Alle</option></select></div>

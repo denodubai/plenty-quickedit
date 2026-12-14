@@ -118,7 +118,7 @@
 #ko .empty{padding:10px 12px;color:#888}
 </style>
 <div id="ko">
- <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a class="on" href="index.html?tab=o">Offene Aufträge</a><a href="index.html?tab=s">Auftragssuche</a><a href="index.html?tab=n">Neuer Auftrag</a></nav>
+ <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a class="on" href="index.html?tab=o">Offene Aufträge</a><a href="index.html?tab=s">Auftragssuche</a><a href="index.html?tab=n">Neuer Auftrag</a><a href="index.html?tab=l">Lagerbestand</a></nav>
  <header>
   <input type="text" id="ko-q" placeholder="Suche: Auftrag, Name, Artikel …">
   <span class="sep">Markierte (<span id="ko-n">0</span>) →</span>
