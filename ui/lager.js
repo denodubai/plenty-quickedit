@@ -56,6 +56,7 @@
 #kl tr.low td{background:#fde2e2}#kl tr.mid td{background:#fff3d6}#kl tr.pk td{color:#999}
 #kl .zl{display:inline-block;background:#e3f1ff;color:#174a7a;border-radius:4px;padding:1px 6px;font-weight:700;cursor:help;white-space:nowrap}
 #kl .zl.late{background:#c00000;color:#fff}
+#kl .zd{font-size:11px;color:#4b6470;margin-top:2px}#kl .zd.late{color:#c00000;font-weight:700}
 #kl .chip{display:inline-block;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700}
 #kl .rw{font-weight:700}#kl .rw.low{color:#c00000}#kl .rw.mid{color:#b06a00}#kl .rw.ok{color:#1f7a4d}
 #kl .hits{border:1px solid #d5dde1;border-radius:5px;max-height:240px;overflow:auto;background:#fff;position:absolute;left:0;right:0;z-index:5}
@@ -198,7 +199,7 @@
   // NUR aus der optimierten Ansicht raus (Datei rechnet alles mit): Silk/Silk-A Zuschnitte (nur die 50-m-Rollen bleiben), Netzteile, Dirndl-Bluse, Trachten-Badehose
   const outAll = r => { const n = r.name || ''; return (/silk(-a)? edition/i.test(n) && !/greensilk/i.test(n) && !/rolle|50\s*m\b/i.test(n)) || /netzteil|dirndl|badehose/i.test(n); };
   // nur in der Ansicht ausgeblendet (Datei rechnet sie mit)
-  const hideView = r => /frohsinn|musicman|\bMA\b silikon|MA schutztasche|luftpolster/i.test(r.name);
+  const hideView = r => /frohsinn|musicman|\bMA\b silikon|MA schutztasche|luftpolster|gold edition|greensilk edition|schreibtisch/i.test(r.name);
   // Standard: nur aktive Artikel, keine Baumarkt-Artikel (NEW-…), keine gelöschten Varianten
   const keep = r => r.known && r.aktiv && !/^NEW-/i.test(r.nr);
   const late = e => e && e.slice(0, 10) < new Date().toISOString().slice(0, 10);
@@ -227,7 +228,7 @@
     $('#l-list').innerHTML = list.length ? `<table><thead><tr>${th('nr', 'Artikel-Nr.')}${th('name', 'Name')}${th('net', 'Bestand', 'r')}${th('zq', 'Zulauf', 'r')}${th('s0', M[0].label, 'r')}${th('s1', M[1].label, 'r')}${th('s2', M[2].label, 'r')}${th('avg', 'Ø / Monat', 'r')}${th('rw', 'Reichweite', 'r')}${th('wert', 'Warenwert', 'r')}<th></th></tr></thead><tbody>${list.slice(0, 800).map((r, i, a) => {
       const gh = grouped && (i === 0 || grpOf(a[i - 1]) !== grpOf(r)) ? `<tr class="grp"><td colspan="11">${esc((GROUPS[grpOf(r)] || ['Sonstige Artikel'])[0])}</td></tr>` : '';
       const c = rwCls(r);
-      const zl = r.zq ? `<span class="zl${r.zl.some(x => late(x.exp)) ? ' late' : ''}" data-vid="${r.vid}">🚚 ${int(r.zq)}</span>` : '';
+      const zl = r.zq ? `<span class="zl${r.zl.some(x => late(x.exp)) ? ' late' : ''}" data-vid="${r.vid}">${int(r.zq)}</span><div class="zd${r.zl.some(x => late(x.exp)) ? ' late' : ''}">${deDate(r.zl[0].exp).slice(0, 6)}${r.zl.length > 1 ? ' +' + (r.zl.length - 1) : ''}</div>` : '';
       return gh + `<tr class="${r.pk ? 'pk' : r.phys < 0 || r.net < 0 || c === 'low' ? 'low' : c === 'mid' ? 'mid' : ''}" data-vid="${r.vid}">
         <td><b>${esc(r.nr)}</b>${r.aktiv ? '' : ' <span class="chip" style="background:#eee">inaktiv</span>'}${r.pk ? ' <span class="chip" style="background:#eee">Paket</span>' : ''}</td><td>${esc(r.name)}</td>
         <td class="r" title="physisch ${int(r.phys)} · reserviert ${int(r.res)}"><b>${int(r.net)}</b>${r.res ? `<div class="muted" style="font-size:11px">phys. ${int(r.phys)}</div>` : ''}</td>
@@ -243,7 +244,7 @@
       z.onmousemove = e => { tip.style.left = Math.min(e.clientX + 14, innerWidth - 400) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; };
       z.onmouseleave = () => tip.style.display = 'none';
     });
-    $('#l-list').querySelectorAll('button[data-a]').forEach(b => b.onclick = () => { const r = ROWS.find(x => x.vid == b.closest('tr').dataset.vid); ({ in: () => pickIn(r), zl: () => newZulauf(r), kor: () => correct(r) })[b.dataset.a](); });
+    $('#l-list').querySelectorAll('button[data-a]').forEach(b => b.onclick = () => { const r = ROWS.find(x => x.vid == b.closest('tr').dataset.vid); ({ in: () => pickIn(r), zl: () => quickZulauf(r), kor: () => correct(r) })[b.dataset.a](); });
   }
   $('#l-q').oninput = () => render();
   $('#l-f').onchange = () => render();
@@ -344,6 +345,40 @@
   }
 
   /* ---------- Zulauf erfassen ---------- */
+  // hinterlegter Lieferant + Lieferanten-EK der Variante
+  async function supOf(r) {
+    try { const l = await api(`/rest/items/${r.itemId}/variations/${r.vid}/variation_suppliers`); const x = arr(l)[0]; return x ? { id: x.supplierId, ek: Number(x.purchasePrice) || 0 } : null; } catch (e) { return null; }
+  }
+  async function quickZulauf(r) {
+    const sp = await supOf(r);
+    const d = new Date(); d.setDate(d.getDate() + 45);
+    const m = modal(`<h2 style="margin-top:0">Zulauf erfassen</h2><div><b>${esc(r.nr)}</b> · ${esc(r.name)}</div><div class="muted">Bestand jetzt ${int(r.net)}${r.zq ? ' · schon unterwegs ' + int(r.zq) : ''}${r.avg ? ' · Ø ' + int(Math.round(r.avg)) + ' / Monat' : ''}</div>
+      <div class="row" style="margin-top:10px"><div><label>Menge *</label><input id="q-qty" style="font-size:16px;font-weight:700" placeholder="z. B. 2000"></div><div><label>EK netto / Stück *</label><input id="q-ek" value="${String((sp && sp.ek) || r.ek || '').replace('.', ',')}"></div><div><label>Erwartet am *</label><input id="q-date" type="date" value="${d.toISOString().slice(0, 10)}"></div></div>
+      <div class="row"><div><label>Lieferant *</label><select id="q-sup">${'<option value="">– bitte wählen –</option>' + SUP.map(x => `<option value="${x.id}"${sp && sp.id == x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div><div><label>Notiz (Container-Nr. …)</label><input id="q-note"></div></div>
+      <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="sec" data-x>Abbrechen</button><button class="ok" data-go style="font-size:15px">💾 Zulauf speichern</button></div><div class="msg" id="q-msg"></div>`);
+    m.querySelector('#q-qty').focus();
+    m.querySelector('[data-x]').onclick = () => m.remove();
+    m.querySelector('[data-go]').onclick = async () => {
+      const msg = (t, c) => m.querySelector('#q-msg').innerHTML = `<span class="${c}">${t}</span>`;
+      const qty = Math.round(num(m.querySelector('#q-qty').value)), ek = num(m.querySelector('#q-ek').value), sup = Number(m.querySelector('#q-sup').value), date = m.querySelector('#q-date').value;
+      const errs = []; if (!(qty > 0)) errs.push('Menge'); if (!(ek > 0)) errs.push('EK'); if (!sup) errs.push('Lieferant'); if (!date) errs.push('Datum');
+      if (errs.length) return msg('✖ fehlt: ' + errs.join(', '), 'err');
+      m.querySelector('[data-go]').disabled = true;
+      try { const id = await saveReorder(sup, date, [{ vid: r.vid, name: r.name, qty, ek }], m.querySelector('#q-note').value.trim()); msg(`✔ gespeichert (Nachbestellung ${id}).`, 'good'); setTimeout(() => { m.remove(); load(); }, 1000); }
+      catch (e) { msg('✖ ' + esc(e.message), 'err'); m.querySelector('[data-go]').disabled = false; }
+    };
+  }
+  async function saveReorder(sup, date, pos, note) {
+    const o = await api('/rest/orders', { method: 'POST', body: JSON.stringify({
+      typeId: 12, plentyId: PLENTY_ID, referrerId: 0, statusId: 3,
+      relations: [{ referenceType: 'warehouse', referenceId: WAREHOUSE, relation: 'receiver' }, { referenceType: 'contact', referenceId: sup, relation: 'sender' }],
+      properties: [{ typeId: 6, value: 'de' }],
+      dates: [{ typeId: 11, date: date + 'T00:00:00+01:00' }, { typeId: 16, date: w3c(new Date()) }],
+      orderItems: pos.map(p => ({ typeId: 1, referrerId: 0, itemVariationId: p.vid, quantity: Math.round(p.qty), orderItemName: p.name, countryVatId: 15, vatField: 0, amounts: [{ isSystemCurrency: true, currency: 'EUR', exchangeRate: 1, priceOriginalGross: +Number(p.ek).toFixed(4) }] })),
+    }) });
+    if (note) await comment(o.id, 'Zulauf-Notiz: ' + note);
+    return o.id;
+  }
   let POS = [];
   function newZulauf(r) {
     $('#z-form').style.display = ''; POS = []; $('#f-msg').innerHTML = '';
@@ -367,6 +402,7 @@
     box.querySelectorAll('.hit[data-vid]').forEach(h => h.onclick = () => {
       const r = ROWS.find(x => x.vid == h.dataset.vid); box.style.display = 'none'; $('#f-q').value = '';
       if (!POS.some(p => p.vid === r.vid)) POS.push({ vid: r.vid, nr: r.nr, name: r.name, qty: 0, ek: r.ek, stock: r.net });
+      if (!$('#f-sup').value) supOf(r).then(sp => { if (sp && !$('#f-sup').value) { $('#f-sup').value = String(sp.id); } if (sp && sp.ek) { const p = POS.find(x => x.vid === r.vid); if (p && !p.qty) { p.ek = sp.ek; renderPos(); } } });
       renderPos(); const ins = $('#f-pos').querySelectorAll('input[data-k=qty]'); if (ins.length) ins[ins.length - 1].focus();
     });
   }
@@ -384,14 +420,7 @@
     $('#f-save').disabled = true;
     try {
       msg('speichere …', '');
-      const o = await api('/rest/orders', { method: 'POST', body: JSON.stringify({
-        typeId: 12, plentyId: PLENTY_ID, referrerId: 0, statusId: 3,
-        relations: [{ referenceType: 'warehouse', referenceId: WAREHOUSE, relation: 'receiver' }, { referenceType: 'contact', referenceId: sup, relation: 'sender' }],
-        properties: [{ typeId: 6, value: 'de' }],
-        dates: [{ typeId: 11, date: date + 'T00:00:00+01:00' }, { typeId: 16, date: w3c(new Date()) }],
-        orderItems: POS.map(p => ({ typeId: 1, referrerId: 0, itemVariationId: p.vid, quantity: Math.round(p.qty), orderItemName: p.name, countryVatId: 15, vatField: 0, amounts: [{ isSystemCurrency: true, currency: 'EUR', exchangeRate: 1, priceOriginalGross: +p.ek.toFixed(4) }] })),
-      }) });
-      if ($('#f-note').value.trim()) await comment(o.id, 'Zulauf-Notiz: ' + $('#f-note').value.trim());
+      const o = { id: await saveReorder(sup, date, POS, $('#f-note').value.trim()) };
       msg(`✔ Zulauf gespeichert (Nachbestellung ${o.id}, ${POS.length} Artikel).`, 'good');
       POS = []; renderPos(); $('#f-note').value = '';
       setTimeout(() => { $('#z-form').style.display = 'none'; }, 1500);
