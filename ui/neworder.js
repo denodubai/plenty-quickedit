@@ -11,8 +11,14 @@
   if (!TOKEN) { try { TOKEN = window.top.localStorage.accessToken; } catch (e) {} }
   if (!TOKEN) { alert('Keycoon: Bitte zuerst in Plenty einloggen.'); return; }
   const H = { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' };
+  // Plenty erneuert den Login-Token regelmäßig → immer den aktuellen nehmen (sonst „401 Unauthenticated“)
+  const readTok = () => { for (const w of [window, window.parent, window.top]) { try { const t = w.localStorage.accessToken; if (t) return t; } catch (e) {} } return null; };
+  const syncTok = () => { const t = readTok(); if (t && t !== TOKEN) { TOKEN = t; H.Authorization = 'Bearer ' + t; } return TOKEN; };
+  setInterval(syncTok, 60000);
   const api = async (url, opt = {}) => {
-    const r = await fetch(url, { headers: H, ...opt });
+    syncTok();
+    let r = await fetch(url, { headers: H, ...opt });
+    if (r.status === 401) { const old = TOKEN; syncTok(); if (TOKEN !== old) r = await fetch(url, { headers: H, ...opt }); }
     const t = await r.text();
     let j; try { j = t ? JSON.parse(t) : {}; } catch (e) { j = { raw: t }; }
     if (!r.ok) { const ve = j.validation_errors || (j.error && j.error.validation_errors); throw new Error(r.status + ' ' + (j.error && j.error.message || j.message || '') + (ve ? ' → ' + Object.entries(ve).map(([k, v]) => k + ': ' + [].concat(v).join(', ')).join(' | ') : (j.error && j.error.message ? '' : t.slice(0, 200)))); }

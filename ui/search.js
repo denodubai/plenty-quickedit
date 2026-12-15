@@ -9,8 +9,14 @@
   if (!TOKEN) { try { TOKEN = window.top.localStorage.accessToken; } catch (e) {} }
   if (!TOKEN) { alert('Keycoon: Bitte zuerst in Plenty einloggen.'); return; }
   const H = { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' };
+  // Plenty erneuert den Login-Token regelmäßig → immer den aktuellen nehmen (sonst „401 Unauthenticated“)
+  const readTok = () => { for (const w of [window, window.parent, window.top]) { try { const t = w.localStorage.accessToken; if (t) return t; } catch (e) {} } return null; };
+  const syncTok = () => { const t = readTok(); if (t && t !== TOKEN) { TOKEN = t; H.Authorization = 'Bearer ' + t; } return TOKEN; };
+  setInterval(syncTok, 60000);
   const api = async (url, opt = {}) => {
-    const r = await fetch(url, { headers: H, ...opt });
+    syncTok();
+    let r = await fetch(url, { headers: H, ...opt });
+    if (r.status === 401) { const old = TOKEN; syncTok(); if (TOKEN !== old) r = await fetch(url, { headers: H, ...opt }); }
     const t = await r.text();
     let j; try { j = t ? JSON.parse(t) : {}; } catch (e) { j = { raw: t }; }
     if (!r.ok) throw new Error(r.status + ' ' + ((j.error && j.error.message) || j.message || t.slice(0, 200)));
@@ -67,7 +73,8 @@
  <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a href="index.html?tab=o">Offene Aufträge</a><a class="on" href="index.html?tab=s">Auftragssuche</a><a href="index.html?tab=n">Neuer Auftrag</a><a href="index.html?tab=l">Lagerbestand</a></nav>
  <div class="bar">
   <div><label>Suche (Auftrags-Nr., Bestell-Nr., Rechnungs-Nr., Kunden-Nr., Name, Firma, E-Mail)</label><input id="s-q" placeholder="leer = alle Aufträge im Zeitraum"></div>
-  <div><label>Zeitraum</label><select id="s-time"><option value="0">Heute</option><option value="7">7 Tage</option><option value="30" selected>30 Tage</option><option value="m0">Dieser Monat</option><option value="m1">Letzter Monat</option><option value="m2">Vorletzter Monat</option><option value="90">90 Tage</option><option value="365">1 Jahr</option><option value="-1">Alle</option></select></div>
+  <div><label>Zeitraum</label><select id="s-time"><option value="0">Heute</option><option value="7">7 Tage</option><option value="30" selected>30 Tage</option><option value="m0">Dieser Monat</option><option value="m1">Letzter Monat</option><option value="m2">Vorletzter Monat</option><option value="90">90 Tage</option><option value="365">1 Jahr</option><option value="-1">Alle</option><option value="c">📅 Eigener Zeitraum …</option></select></div>
+  <div id="s-cust" style="display:none"><label>von</label><input id="s-from" type="date"></div><div id="s-cust2" style="display:none"><label>bis</label><input id="s-to" type="date"></div>
   <div><label>Kanal</label><select id="s-ch"><option value="">Alle</option></select></div>
   <div><label>Zahlungsart</label><select id="s-pay"><option value="">Alle</option></select></div>
   <div><label>Status</label><select id="s-st"><option value="">Alle</option></select></div>
@@ -98,6 +105,9 @@
     Object.keys(PAY).filter(id => !top.includes(Number(id))).sort((a, b) => String(PAY[a]).localeCompare(String(PAY[b]))).map(id => `<option value="${id}">${esc(PAY[id])}</option>`).join('');
   $('#s-st').innerHTML += Object.keys(ST).sort((a, b) => a - b).map(id => `<option value="${id}">${esc(String(ST[id]).replace(/^\s*[\d.]+\s*\|\s*/, ''))} (${id})</option>`).join('');
 
+  const timeLabel = () => $('#s-time').value === 'c' ? `${deDate($('#s-from').value)}–${deDate($('#s-to').value)}` : $('#s-time').selectedOptions[0].textContent;
+  $('#s-time').addEventListener('change', () => { const c = $('#s-time').value === 'c'; $('#s-cust').style.display = $('#s-cust2').style.display = c ? '' : 'none'; if (c && !$('#s-from').value) { const n = new Date(), a = new Date(n.getFullYear(), n.getMonth() - 1, 1), b = new Date(n.getFullYear(), n.getMonth(), 0); $('#s-from').value = isoDay(a); $('#s-to').value = isoDay(b); } });
+
   /* ---------- Suche ---------- */
   const W = 'with[]=addresses&with[]=amounts';
   // Zeitraum-Liste parallel laden und 5 Minuten merken → Filter wechseln geht dann sofort
@@ -119,9 +129,15 @@
   }
   async function byId(id) { try { return [await api(`/rest/orders/${id}?${W}`)]; } catch (e) { return []; } }
   async function search() {
-    const q = $('#s-q').value.trim(), tv = $('#s-time').value, mon = /^m\d$/.test(tv), days = mon ? 0 : Number(tv);
+    const q = $('#s-q').value.trim(), tv = $('#s-time').value, cust = tv === 'c', mon = /^m\d$/.test(tv) || cust, days = mon ? 0 : Number(tv);
     let from = null, to = null;
-    if (mon) { const n = new Date(), a = new Date(n.getFullYear(), n.getMonth() - Number(tv[1]), 1), b = new Date(a.getFullYear(), a.getMonth() + 1, 1); from = isoDay(a) + 'T00:00:00+01:00'; to = isoDay(b) + 'T00:00:00+01:00'; }
+    if (cust) {
+      const a = $('#s-from').value, b = $('#s-to').value;
+      if (!a || !b) { $('#s-info').innerHTML = '<span class="err">Bitte „von“ und „bis“ eintragen.</span>'; return; }
+      if (a > b) { $('#s-info').innerHTML = '<span class="err">„von“ liegt nach „bis“.</span>'; return; }
+      const e = new Date(b + 'T12:00:00'); e.setDate(e.getDate() + 1);
+      from = a + 'T00:00:00+01:00'; to = isoDay(e) + 'T00:00:00+01:00';
+    } else if (mon) { const n = new Date(), a = new Date(n.getFullYear(), n.getMonth() - Number(tv[1]), 1), b = new Date(a.getFullYear(), a.getMonth() + 1, 1); from = isoDay(a) + 'T00:00:00+01:00'; to = isoDay(b) + 'T00:00:00+01:00'; }
     else if (days >= 0) { const d = new Date(); d.setDate(d.getDate() - days); from = isoDay(d) + 'T00:00:00+01:00'; }
     $('#s-go').disabled = true; $('#s-info').textContent = 'Suche …'; $('#s-res').innerHTML = '';
     const t0 = performance.now();
@@ -161,7 +177,7 @@
   const prop = (o, t) => ((o.properties || []).find(p => p.typeId == t) || {}).value;
   let ROWS = [];
   function render(list, ms, textHit) {
-    const days = $('#s-time').selectedOptions[0].textContent;
+    const days = timeLabel();
     $('#s-info').textContent = `${list.length} Auftr${list.length === 1 ? 'ag' : 'äge'} gefunden · Zeitraum: ${days} · ${(ms / 1000).toFixed(1)} s` + (!textHit && !/^m/.test($('#s-time').value) && (Number($('#s-time').value) < 0 || Number($('#s-time').value) > 90) ? ' · bei langem Zeitraum nur die neuesten 3000 Aufträge durchsucht – für ältere bitte Name/Nummer eingeben' : '');
     const inv = list.filter(canInv);
     $('#s-batch').style.display = inv.length ? '' : 'none'; $('#s-batch').textContent = `🖨 ${inv.length} Rechnung${inv.length === 1 ? '' : 'en'} als eine PDF`;
@@ -201,7 +217,7 @@
   async function batchPdf() {
     const list = ROWS.filter(canInv);
     if (!list.length) return;
-    const lbl = [$('#s-time').selectedOptions[0].textContent, $('#s-ch').value ? $('#s-ch').selectedOptions[0].textContent : '', $('#s-pay').value ? $('#s-pay').selectedOptions[0].textContent : ''].filter(Boolean).join(' · ');
+    const lbl = [timeLabel(), $('#s-ch').value ? $('#s-ch').selectedOptions[0].textContent : '', $('#s-pay').value ? $('#s-pay').selectedOptions[0].textContent : ''].filter(Boolean).join(' · ');
     if (!confirm(`${list.length} Aufträge (${lbl}).\nAlle vorhandenen Rechnungen zu einer PDF zusammenfügen?\n\nEs werden keine neuen Rechnungen erstellt – Aufträge ohne Rechnung werden am Ende aufgelistet.`)) return;
     const m = modal('Sammel-PDF Rechnungen · ' + lbl);
     const st = t => m.querySelector('.pst').textContent = t;
@@ -365,6 +381,7 @@
   $('#s-batch').onclick = batchPdf;
   $('#s-q').onkeydown = e => { if (e.key === 'Enter') search(); };
   ['#s-time', '#s-ch', '#s-pay', '#s-st'].forEach(s => $(s).onchange = () => { if ($('#s-res').innerHTML) search(); });
-  $('#s-clr').onclick = () => { $('#s-q').value = ''; $('#s-time').value = '30'; $('#s-ch').value = ''; $('#s-pay').value = ''; $('#s-st').value = ''; $('#s-res').innerHTML = ''; $('#s-info').textContent = ''; $('#s-batch').style.display = 'none'; $('#s-q').focus(); };
+  ['#s-from', '#s-to'].forEach(s => $(s).onchange = () => { if ($('#s-from').value && $('#s-to').value) search(); });
+  $('#s-clr').onclick = () => { $('#s-q').value = ''; $('#s-time').value = '30'; $('#s-cust').style.display = $('#s-cust2').style.display = 'none'; $('#s-ch').value = ''; $('#s-pay').value = ''; $('#s-st').value = ''; $('#s-res').innerHTML = ''; $('#s-info').textContent = ''; $('#s-batch').style.display = 'none'; $('#s-q').focus(); };
   $('#s-q').focus();
 })();
