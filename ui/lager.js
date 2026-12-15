@@ -230,7 +230,7 @@
     if (grouped) { const g0 = r => grpOf(r) < 5; // FireMat-Unterlagen: nach Größe; sonst Produkt für Produkt, darin nach Größe
       list.sort((a, b) => grpOf(a) - grpOf(b) || (isSet(a.name) - isSet(b.name)) || (g0(a) ? 0 : base(a.name).localeCompare(base(b.name), 'de')) || size(a.name) - size(b.name) || a.name.localeCompare(b.name, 'de', { numeric: true })); }
     else { const g = kf[SORT.k] || kf.rw; list.sort((a, b) => { const x = g(a), y = g(b); return (x < y ? -1 : x > y ? 1 : 0) * SORT.d; }); }
-    const echt = ROWS.filter(r => !r.pk && keep(r) && !outAll(r));
+    const echt = ROWS.filter(r => !r.pk && keep(r) && !outAll(r) && !hideView(r));
     const voll = ROWS.filter(r => !r.pk && keep(r)); // wie Lagerbestandsdatei
     $('#l-sum').innerHTML = `<div title="wie Lagerbestandsdatei: alle aktiven Artikel ohne NEW-">Stück im Lager<b>${int(voll.reduce((a, r) => a + r.phys, 0))}</b></div><div title="wie Lagerbestandsdatei">Warenwert (EK Artikel)<b>${eur(voll.reduce((a, r) => a + r.phys * r.ek, 0))}</b></div><div>Unterwegs<b>${int(echt.reduce((a, r) => a + r.zq, 0))} Stück</b></div><div>Nachbestellen<b style="color:#c00000">${echt.filter(r => r.avg > 0 && (r.rwZ ?? 99) < 2).length} Artikel</b></div><div>Negativ<b>${echt.filter(r => r.phys < 0 || r.net < 0).length}</b></div>`;
     const th = (k, t, c = '') => `<th class="${c}" data-k="${k}">${t}${SORT.k === k ? (SORT.d > 0 ? ' ▲' : ' ▼') : ''}</th>`;
