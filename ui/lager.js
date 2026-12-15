@@ -202,8 +202,10 @@
   // NUR aus der optimierten Ansicht raus (Datei rechnet alles mit): Silk/Silk-A Zuschnitte (nur die 50-m-Rollen bleiben), Netzteile, Dirndl-Bluse, Trachten-Badehose
   const outAll = r => { const n = r.name || ''; return (/silk(-a)? edition/i.test(n) && !/greensilk/i.test(n) && !/rolle|50\s*m\b/i.test(n)) || /netzteil|dirndl|badehose/i.test(n); };
   // nur in der Ansicht ausgeblendet (Datei rechnet sie mit)
+  // in der optimierten Ansicht ausgeblendet (Wunsch 15.12.) – Datei rechnet sie mit
+  const HIDE_NR = new Set(["105647", "104302", "105407", "13786", "105577", "105570", "FM-780", "15103", "14157", "105372", "13769", "13766", "105508", "105053", "105475", "105033", "105375", "105429", "105427", "105381", "105379", "105378", "105385", "105423", "105424", "14183", "14302", "15104", "105496", "104305", "18684", "105497", "105679", "14106", "105037", "105476", "105421", "105498"]);
   const isRoll = r => /firemat/i.test(r.name || '') && /rolle|50\s*m\b/i.test(r.name || '');
-  const hideView = r => !isRoll(r) && /frohsinn|musicman|\bMA\b silikon|MA schutztasche|luftpolster|gold edition|greensilk edition|schreibtisch/i.test(r.name);
+  const hideView = r => HIDE_NR.has(String(r.nr)) || !isRoll(r) && /frohsinn|musicman|\bMA\b silikon|MA schutztasche|luftpolster|gold edition|greensilk edition|schreibtisch/i.test(r.name);
   // Standard: nur aktive Artikel, keine Baumarkt-Artikel (NEW-…), keine gelöschten Varianten
   const baumarkt = r => /^NEW-/i.test(r.nr || '') && !/firemat/i.test(r.name || '');
   const keep = r => r.known && r.aktiv && !baumarkt(r);
