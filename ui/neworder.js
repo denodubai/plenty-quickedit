@@ -1009,7 +1009,7 @@
     r.firmHints = [sender && sender.name1, r.bill && r.bill.name1, r.ship && r.ship.name1].filter(Boolean);
     // ---- Artikel: Positionen können über mehrere Zeilen gehen (Menge/Preis in einer Zeile, Artikelnummer darunter oder umgekehrt)
     const PRICE = /\d{1,3}(?:\.\d{3})*,\d{2,4}\b|\b\d+\.\d{1,2}\b/g;
-    const QTY = /(\d+(?:[.,]\d+)?)\s*(?:stk\.?|stück|st\.?|stck\.?|pcs|pc\.?|x\b|vpe|pack)(?![a-zäöü])/i;
+    const QTY = /(\d+(?:[.,]\d+)?)\s*(?:stk\.?|stück|st\.?|stck\.?|pcs|pc\.?|x\b|vpe|pack|einheit(?:\(en\)|en)?|me\b)(?![a-zäöü])/i;
     const norm = s => s.toLowerCase().replace(/×/g, 'x').replace(/(\d+)\s*x\s*(\d+)(?:\s*cm)?/g, (m, a, b) => Math.min(+a, +b) + 'x' + Math.max(+a, +b));
     const ED = ['silk-a', 'greensilk', 'green silk', 'gold', 'black', 'silk'];
     const edOf = s => { s = norm(s); return ED.find(e => s.includes(e)) || ''; };
@@ -1021,7 +1021,13 @@
       for (const k of toks) if (/^\d{8}$|^\d{13}$/.test(k) && cat.byEan[k]) return { v: cat.byEan[k], hit: k };
       return null;
     };
+    // Feste Zuordnung, wenn es einen Artikel mehrfach gibt (Vorgabe Keycoon 16.12.2026)
+    const PREFER = { 'black|33x33': '105038', 'black|46x46': '103974', 'black|60x70': '103626', 'black|70x100': '104208' };
     const fuzzy = t => {
+      { const ed = edOf(t), sz = (norm(t).match(/\b\d+x\d+\b/) || [])[0]; const nr = PREFER[ed + '|' + sz]; if (nr && cat.byNr[nr]) return { v: cat.byNr[nr], sure: true }; }
+      const best = fuzzy2(t); return best ? { v: best, sure: false } : null;
+    };
+    const fuzzy2 = t => {
       const lw = new Set(norm(t).split(/[^a-zäöüß0-9x\-]+/).filter(w => w.length >= 3)), ed = edOf(t);
       let best = null, bs = 0, second = 0;
       cat.vars.forEach(c => { if (ed && edOf(c._name) !== ed) return; if (!ed && edOf(c._name) && /firemat/i.test(t) === false) return; const nw = norm(c._name).split(/[^a-zäöüß0-9x\-]+/).filter(w => w.length >= 3); let s = 0, size = false; nw.forEach(w => { if (lw.has(w)) { s += /\dx\d/.test(w) ? 3 : 1; if (/\dx\d/.test(w)) size = true; } }); if (/\dx\d/.test(norm(t)) && !size) return; if (s > bs) { second = bs; bs = s; best = c; } else if (s > second) second = s; });
@@ -1033,7 +1039,7 @@
       const tp = qm ? t.replace(qm[0], ' ') : t;
       const prices = (tp.match(PRICE) || []).map(deNum).filter(n => n > 0);
       const dm = t.match(/(\d+(?:,\d+)?)\s*%/); const disc = dm && ![19, 7, 20, 0].includes(deNum(dm[1])) ? deNum(dm[1]) : 0;
-      return { t, qty, prices, disc, noise: /(summe|gesamt|mwst|ust\b|umsatzsteuer|versand|porto|fracht|rabattsumme|skonto|uhr\b|lieferbed|zahlungsbed|mehrwertsteuer|iban|bic)/i.test(t) };
+      return { t, qty, prices, disc, noise: /(summe|gesamt|mwst|ust\b|umsatzsteuer|versand|porto|fracht|rabattsumme|skonto|uhr\b|lieferbed|zahlungsbed|mehrwertsteuer|iban|bic|nettobetrag|seite:?\s*\d)/i.test(t) };
     };
     const unitPrice = (prices, qty) => prices.length >= 2 ? (prices.find(p => prices.some(q => q !== p && Math.abs(q - p * (qty || 1)) < 0.05)) || prices[prices.length - 2]) : (prices[0] || 0);
     let cur = null, buf = []; const done = [];
@@ -1050,14 +1056,14 @@
       }
       if (hasQP) {
         if (cur && cur.v && !cur.prices.length && idx - cur.idx <= 3) { cur.qty = cur.qty || f.qty; cur.prices = f.prices; cur.disc = cur.disc || f.disc; close(); return; }
-        close(); cur = { v: null, idx, qty: f.qty, prices: f.prices, disc: f.disc, line: l.txt, desc: buf.slice(-2) }; buf = []; return;
+        close(); cur = { v: null, idx, qty: f.qty, prices: f.prices, disc: f.disc, line: l.txt, desc: buf.slice(-6), pre: buf.length > 0 }; buf = []; return;
       }
-      if (cur && !cur.v && cur.desc && idx - cur.idx <= 4 && !f.noise) cur.desc.push(l.txt);
+      if (cur && !cur.v && cur.desc && !cur.pre && idx - cur.idx <= 4 && !f.noise) cur.desc.push(l.txt);
       else if (!f.noise && !/^[_=\-\s]+$/.test(l.txt)) buf.push(l.txt); else buf = [];
     });
     close();
     done.forEach(c => {
-      if (!c.v) { const fz = fuzzy([c.line, ...(c.desc || [])].join(' ')); if (fz) { c.v = fz; c.sure = false; } }
+      if (!c.v) { const fz = fuzzy([...(c.desc || []), c.line].join(' ')); if (fz) { c.v = fz.v; c.sure = fz.sure; c.rule = fz.sure; } }
       if (!c.v) {
         if (c.qty || c.prices.length >= 2) {
           const txt = (c.line + ' ' + (c.desc || []).join(' ')).replace(/\s+/g, ' ').trim();
