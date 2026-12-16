@@ -56,6 +56,11 @@
 #ks a.oid{font-weight:700;color:#1d2a33;text-decoration:none;border-bottom:1px dotted #2e7d9a}#ks a.oid:hover{color:#2e7d9a}
 #ks button.doc{padding:4px 10px;margin-right:4px;background:#2e7d9a;font-weight:800}
 #ks button.doc[data-doc=delivery_note]{background:#24475a}
+#ks button.doc.mail{background:#d68a00}
+#ks .mbox{background:#fff;border-radius:8px;width:min(900px,96vw);max-height:94vh;display:flex;flex-direction:column;padding:14px 18px;gap:8px}
+#ks .mbox label{font-size:12px;color:#555;font-weight:600}#ks .mbox input,#ks .mbox select{width:100%;padding:6px 8px;border:1px solid #b9c4ca;border-radius:4px;font:inherit}
+#ks .mbox .mbody{border:1px solid #b9c4ca;border-radius:4px;padding:10px;min-height:260px;max-height:48vh;overflow:auto;background:#fff}
+#ks .mbox .mbody:focus{outline:2px solid #2e7d9a}#ks .mbox .att{font-size:12px;color:#555}#ks .mbox .mmsg{font-weight:600}
 #ks button.doc.busy{background:#d6a100}#ks button.doc.err{background:#c00000}#ks button.doc.has{background:#2e9a6b}
 #ks .nodoc{display:inline-block;padding:0 8px;color:#aab}
 #ks .chip{display:inline-block;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;background:#e6ecef;color:#24475a}
@@ -184,7 +189,8 @@
     if (!list.length) { $('#s-res').innerHTML = '<div class="empty">Nichts gefunden. Zeitraum auf „Alle“ stellen oder anders suchen.</div>'; return; }
     const shown = list.slice(0, 500);
     $('#s-res').innerHTML = `<table><thead><tr><th>Auftrag</th><th>Datum</th><th>Kanal</th><th>Kunde</th><th>Bestell-Nr.</th><th>Zahlungsart</th><th>Status</th><th class="r">Betrag</th><th>Dokumente</th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table>${list.length > 500 ? '<div class="info">… nur die ersten 500 angezeigt – bitte eingrenzen.</div>' : ''}`;
-    $('#s-res').querySelectorAll('button.doc').forEach(b => b.onclick = () => openDoc(Number(b.closest('tr').dataset.id), b.dataset.doc, b));
+    $('#s-res').querySelectorAll('button.doc[data-doc]').forEach(b => b.onclick = () => openDoc(Number(b.closest('tr').dataset.id), b.dataset.doc, b));
+    $('#s-res').querySelectorAll('button.doc.mail').forEach(b => b.onclick = () => mailDlg(Number(b.closest('tr').dataset.id)));
   }
   function row(o) {
     const bid = ((o.addressRelations || []).find(r => r.typeId == 1) || {}).addressId;
@@ -204,7 +210,7 @@
       <td class="nw">${esc(payName(Number(prop(o, 3))))}</td>
       <td>${esc(String(o.statusName || ST[o.statusId] || o.statusId))}</td>
       <td class="r">${eur(am.invoiceTotal ?? am.grossTotal, am.currency)}</td>
-      <td class="nw">${o.typeId === 7 ? '<span class="nodoc">–</span>' : mp ? '<span class="nodoc" title="Rechnung erstellt der Marktplatz">– </span>' : '<button class="doc" data-doc="invoice" title="Rechnung öffnen / drucken">R</button>'}${o.typeId === 7 ? '' : '<button class="doc" data-doc="delivery_note" title="Lieferschein öffnen / drucken">L</button>'}</td>
+      <td class="nw">${o.typeId === 7 ? '<span class="nodoc">–</span>' : mp ? '<span class="nodoc" title="Rechnung erstellt der Marktplatz">– </span>' : '<button class="doc" data-doc="invoice" title="Rechnung öffnen / drucken">R</button>'}${o.typeId === 7 ? '' : '<button class="doc" data-doc="delivery_note" title="Lieferschein öffnen / drucken">L</button>'}<button class="doc mail" title="E-Mail mit Vorlage senden (z. B. Retourenlink)">✉</button></td>
     </tr>`;
   }
 
@@ -318,6 +324,72 @@
     const b = document.createElement('button'); b.textContent = '✉ Rechnung senden'; b.style.background = '#d68a00';
     b.onclick = async () => { b.disabled = true; try { const r = await sendInvoiceMail(orderId); if (r) setMsg('✔ gesendet an ' + r.to + (r.isE ? ' (PDF + XML)' : ' (PDF)'), false); } catch (e) { setMsg('✖ ' + e.message, true); } b.disabled = false; };
     container.prepend(b);
+  }
+  /* ---------- E-Mail mit Vorlage aus dem Mail-Template-Builder ----------
+     Vorlagen: /rest/mail_templates/folders/list · Vorschau mit Platzhaltern des Auftrags: loadPreview/-<templateId>
+     Text, Betreff und Empfänger können vor dem Senden geändert werden. Gesendet wird erst nach Klick + Bestätigung. */
+  let TPLS = null;
+  async function loadTpls() {
+    if (TPLS) return TPLS;
+    const f = await api('/rest/mail_templates/folders/list'); const out = [];
+    const walk = (n, path) => (n || []).forEach(x => { if (x.type === 'folder') walk(x.children, path ? path + ' / ' + x.details.name : x.details.name); else if (x.details && x.details.templateId) out.push({ id: x.details.templateId, name: x.details.name, folder: path || '' }); });
+    walk(f, '');
+    // eigene Vorlagen zuerst, Plenty-Standardvorlagen ans Ende
+    out.sort((a, b) => (/standard|neue vorlagen/i.test(a.folder) - /standard|neue vorlagen/i.test(b.folder)) || a.name.localeCompare(b.name, 'de'));
+    return TPLS = out;
+  }
+  async function mailDlg(orderId) {
+    const m = document.createElement('div'); m.className = 'modal';
+    m.innerHTML = `<div class="mbox"><div style="display:flex;align-items:center;gap:10px"><h3 style="margin:0">✉ E-Mail zu Auftrag ${orderId}</h3><button class="sec" data-x style="margin-left:auto">✕ Schließen</button></div>
+      <div><label>Vorlage</label><select data-tpl><option value="">Vorlagen werden geladen …</option></select></div>
+      <div data-form style="display:none;flex-direction:column;gap:8px">
+        <div style="display:flex;gap:10px"><div style="flex:2"><label>An (mehrere mit Komma)</label><input data-to></div><div style="flex:1"><label>CC</label><input data-cc></div></div>
+        <div><label>Betreff</label><input data-subj></div>
+        <div><label>Text – direkt hier im Feld ändern</label><div class="mbody" contenteditable="true" data-body></div></div>
+        <div class="att" data-att></div>
+        <div style="display:flex;gap:10px;align-items:center"><button data-send style="background:#2e9a6b;font-size:14px;padding:8px 18px">✉ Jetzt senden</button><span class="mmsg" data-msg></span></div>
+      </div></div>`;
+    $('#ks').appendChild(m);
+    const q = s => m.querySelector(s), msg = (t, err) => { q('[data-msg]').textContent = t; q('[data-msg]').style.color = err ? '#c00000' : '#1f7a45'; };
+    q('[data-x]').onclick = () => m.remove();
+    let PV = null, TID = null;
+    try {
+      const T = await loadTpls(); const G = [...new Set(T.map(t => t.folder))];
+      q('[data-tpl]').innerHTML = '<option value="">– Vorlage wählen –</option>' + G.map(g => `<optgroup label="${esc(g || 'Eigene Vorlagen')}">` + T.filter(t => t.folder === g).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('') + '</optgroup>').join('');
+      const pre = T.find(t => /retoure/i.test(t.name)); if (pre) q('[data-tpl]').value = pre.id;
+    } catch (e) { q('[data-tpl]').innerHTML = '<option>✖ ' + esc(e.message) + '</option>'; return; }
+    const load = async () => {
+      TID = Number(q('[data-tpl]').value); if (!TID) { q('[data-form]').style.display = 'none'; return; }
+      q('[data-form]').style.display = 'flex'; msg('Lade Vorschau …');
+      try {
+        PV = await api(`/rest/mail_templates/email_service/loadPreview/-${TID}?accountType=webstore&loadAttachments=true&contacts=&orders=${orderId}&emails=&lang=de&receiver=0`);
+        q('[data-to]').value = (PV.to || []).map(x => x.email || x.address).filter(Boolean).join(', ');
+        q('[data-cc]').value = (PV.cc || []).map(x => x.email || x.address).filter(Boolean).join(', ');
+        q('[data-subj]').value = PV.subject || '';
+        q('[data-body]').innerHTML = PV.body || '';
+        q('[data-att]').textContent = (PV.attachments || []).length ? '📎 Anhänge: ' + PV.attachments.map(a => a.name).join(', ') : 'keine Anhänge';
+        msg((PV.to || []).length ? '' : '⚠ Keine E-Mail-Adresse beim Kunden – bitte oben eintragen', !(PV.to || []).length);
+      } catch (e) { msg('✖ ' + e.message, true); }
+    };
+    q('[data-tpl]').onchange = load; if (q('[data-tpl]').value) load();
+    q('[data-send]').onclick = async () => {
+      if (!PV) return;
+      const parse = v => v.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+      const to = parse(q('[data-to]').value), cc = parse(q('[data-cc]').value);
+      if (!to.length || [...to, ...cc].some(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))) return msg('✖ Ungültige oder fehlende E-Mail-Adresse', true);
+      const tname = (TPLS.find(t => t.id === TID) || {}).name || TID;
+      if (!confirm(`E-Mail „${tname}“ zu Auftrag ${orderId} jetzt senden an:\n${to.join(', ')}${cc.length ? '\nCC: ' + cc.join(', ') : ''}`)) return;
+      q('[data-send]').disabled = true; msg('Sende …');
+      try {
+        const accs = await api('/rest/mail_templates/email_service/accounts?accountType=webstore');
+        const al = Array.isArray(accs) ? accs : (accs.entries || Object.values(accs || {}));
+        const account = al.find(x => x.id === PV.clientId) || al[0]; if (!account) throw new Error('Kein E-Mail-Konto gefunden');
+        const mk = (list, old) => list.map(e => { const o = (old || []).find(x => (x.email || x.address || '').toLowerCase() === e.toLowerCase()); return { email: e, address: e, name: o ? o.name || '' : '' }; });
+        const r = await api('/rest/mail_templates/email_service/sendPreview', { method: 'POST', body: JSON.stringify({ account, to: mk(to, PV.to), cc: mk(cc, PV.cc), bcc: PV.bcc || [], replyTo: PV.replyTo || [], subject: q('[data-subj]').value, body: q('[data-body]').innerHTML, attachments: PV.attachments || [], orders: [orderId], templateId: -TID }) });
+        if (!(r && (r.success === 1 || r.success === true))) throw new Error((r && r.message) || 'E-Mail konnte nicht gesendet werden');
+        msg('✔ Gesendet an ' + to.join(', '));
+      } catch (e) { msg('✖ ' + e.message, true); q('[data-send]').disabled = false; }
+    };
   }
   function modal(title) {
     const m = document.createElement('div'); m.className = 'modal';
