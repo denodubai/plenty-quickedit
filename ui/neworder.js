@@ -912,37 +912,39 @@
     return CATALOG;
   }
   const deNum = s => { s = String(s).trim(); if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, ''); return parseFloat(s.replace(',', '.')); };
-  const OWN = /keycoon|firemat|noosy|vilbeler|60388|DE ?254 ?290 ?293/i;
+  const OWN = /keycoon|firemat\.de|noosy|vilbeler|60388|DE ?254 ?290 ?293/i;
   const NOISE = /^(summe|gesamt|zwischensumme|netto|brutto|mwst|ust|umsatzsteuer|versand|porto|fracht|lieferkosten|rabatt|skonto|seite|page|iban|bic|bank|tel|fax|e-?mail|www|ust-?id|steuer|amtsgericht|hrb|geschäftsführ)/i;
+  const PLZ_RE = /^(?:(D|DE|A|AT)-?\s?)?(\d{4,5})\s+(\S.*)$/i;
   function parseAddrBlock(L) {
-    L = L.map(s => s.replace(/^(z\.?\s?hd\.?|attn\.?:?)\s*/i, m => m)).filter(s => s && !OWN.test(s));
+    L = L.map(s => String(s || '').replace(/^[<>\s]+|[<>\s]+$/g, '').trim()).filter(s => s && !OWN.test(s) && !/^(deutschland|germany)$/i.test(s));
     const pi = L.findIndex(s => /^(?:D-?\s?|DE-?\s?)?\d{5}\s+\S/.test(s) || /^(?:A-?\s?|AT-?\s?)\d{4}\s+\S/.test(s));
     if (pi < 1) return null;
-    const pm = L[pi].match(/^(?:(D|DE|A|AT)-?\s?)?(\d{4,5})\s+(.+)$/);
+    const pm = L[pi].match(PLZ_RE);
     const a = { postalCode: pm[2], town: pm[3].replace(/\s+(Deutschland|Germany|Österreich|Austria)$/i, '').trim(), countryId: 1 };
     const iso = /^(A|AT)$/i.test(pm[1] || '') || pm[2].length === 4 || /österreich|austria/i.test(L.slice(pi, pi + 2).join(' ')) ? 'AT' : 'DE';
     const cid = Object.keys(CTRY).find(id => CTRY[id] === iso); if (cid) a.countryId = Number(cid);
-    let si = pi - 1; const sm = L[si].match(/^(.*?[^\d\s].*?)\s+(\d+\s?[a-zA-Z]?(?:\s?[-\/]\s?\d+\s?[a-zA-Z]?)?)$/);
+    const si = pi - 1; const sm = L[si].match(/^(.*?[^\d\s].*?)\s+(\d+\s?[a-zA-Z]?(?:\s?[-\/]\s?\d+\s?[a-zA-Z]?)?)$/);
     if (sm && !/postfach/i.test(L[si])) { a.address1 = sm[1].replace(/,$/, ''); a.address2 = sm[2].replace(/\s/g, ''); } else { a.address1 = L[si]; a.address2 = ''; }
-    const names = L.slice(Math.max(0, si - 3), si);
-    const firm = /gmbh|ag\b|kg\b|e\.\s?k\.|mbh|ug\b|eg\b|gbr|ohg|se\b|ltd|inc|klinik|stadt|gemeinde|verwaltung|universit|schule|kranken|amt\b|polizei|werk|verein|stiftung|institut|zentrum|praxis|hotel|bau|technik|service|handel/i;
-    const fi = names.findIndex(n => firm.test(n));
-    a.name1 = fi >= 0 ? names[fi] : (names.length > 1 ? names[0] : '');
-    const rest = names.filter((n, i) => i !== (fi >= 0 ? fi : (names.length > 1 ? 0 : -1)));
-    const person = rest.find(n => /^(herr|frau|z\.?\s?hd|attn)/i.test(n)) || rest[rest.length - 1] || '';
-    const other = rest.filter(n => n !== person);
-    let pn = person; for (let k = 0; k < 4; k++) pn = pn.replace(/^(z\.?\s?hd\.?\s*(von)?|attn\.?:?|herrn?|frau|dr\.?)\s+/i, ''); const pp = pn.trim().split(/\s+/);
-    if (pp[0]) { a.name3 = pp.length > 1 ? pp.pop() : pp[0]; a.name2 = pp.length && a.name3 !== pp[0] ? pp.join(' ') : (pp.length ? pp.join(' ') : ''); if (a.name2 === a.name3) a.name2 = ''; }
-    if (other.length) a.address3 = other.join(' ').slice(0, 50);
+    const names = L.slice(Math.max(0, si - 4), si).filter(n => !/^(bitte|liefer|rechnungs|ansprech|tel|fax|e-?mail)/i.test(n));
+    // 1. Zeile = Firma/Einrichtung, „Herr/Frau/z.Hd.“ = Person, Rest (Abteilung, Warenannahme, Zeiten) = Adresszusatz
+    const pIdx = names.findIndex(n => /^(herrn?|frau|z\.?\s?hd|attn|ansprechpartner|wempf)/i.test(n));
+    a.name1 = names[0] && names[0] !== names[pIdx] ? names[0] : '';
+    if (pIdx >= 0) { let pn = names[pIdx]; for (let k = 0; k < 4; k++) pn = pn.replace(/^(z\.?\s?hd\.?\s*(von)?|attn\.?:?|ansprechpartner(in)?:?|wempf\.?:?|herrn?|frau|dr\.?)\s*/i, ''); const pp = pn.trim().split(/\s+/); a.name3 = pp.pop() || ''; a.name2 = pp.join(' '); }
+    const other = names.filter((n, i) => i !== pIdx && n !== a.name1);
+    if (other.length) a.address3 = other.join(' · ').slice(0, 50);
+    if (!a.name1 && a.address3) { a.name1 = a.address3; delete a.address3; }
     return a;
   }
-  function blockAt(lines, i, x0) { // Zeilen unter einem Stichwort in derselben Spalte
-    const out = [];
+  const ADR_KW = /(liefer(an)?schrift|lieferadresse|versandadresse|anliefer(ung|adresse)|warenempfänger|lieferung an|liefern sie an|ship to|delivery address)/i;
+  const BILL_KW = /(rechnungs(an)?schrift|rechnungsadresse|rechnung an|bill to|invoice address)/i;
+  function blockAt(lines, i, x0, kw) { // Zeilen unter einem Stichwort in derselben Spalte (oder alles in einer Zeile mit Kommas)
     const first = lines[i].segs.find(s => Math.abs(s.x - x0) < 4);
-    const after = first ? first.t.replace(/^.*?(anschrift|adresse|empfänger|lieferung an|ship to|delivery address)[^:]*:?\s*/i, '').trim() : '';
-    if (after) out.push(after);
-    for (let k = i + 1; k < Math.min(lines.length, i + 9); k++) {
-      const s = lines[k].segs.filter(s => s.x >= x0 - 25 && s.x <= x0 + 160).map(s => s.t).join(' ').trim();
+    const after = first ? first.t.replace(new RegExp('^.*?' + kw.source + '\\s*:?\\s*', 'i'), '').trim() : '';
+    if (after && after.split(/,\s*/).length >= 3 && /\b\d{4,5}\s+\S/.test(after)) return after.replace(/[<>]+/g, '').split(/,\s*/);
+    const out = after ? [after] : [];
+    if (!after) { const right = lines[i].segs.find(s => s.x > x0 + 15 && s.x < x0 + 160 && !kw.test(s.t) && !/:\s|\d{1,2}\.\d{1,2}\.\d{2,4}/.test(s.t)); if (right) { out.push(right.t); x0 = right.x; } }
+    for (let k = i + 1; k < Math.min(lines.length, i + 10); k++) {
+      const s = lines[k].segs.filter(s => s.x >= x0 - 25 && s.x <= x0 + 200).map(s => s.t).join(' ').trim();
       if (!s) { if (out.length) break; else continue; }
       out.push(s);
       if (/^(?:D-?\s?|DE-?\s?|A-?\s?|AT-?\s?)?\d{4,5}\s+\S/.test(s)) break;
@@ -951,54 +953,99 @@
   }
   function parseOrderPdf(lines, cat) {
     const all = lines.map(l => l.txt), text = all.join('\n');
-    const r = { emails: [], vat: '', ref: '', net: true, ship: null, bill: null, items: [], unmatched: [], firmHints: [] };
-    r.emails = [...new Set((text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) || []).map(s => s.toLowerCase().replace(/\.$/, '')))].filter(e => !OWN.test(e));
-    const vats = (text.match(/\b(DE|AT|FR|NL|BE|IT|ES|PL|LU|DK|CZ)\s?\d[\d ]{7,11}\d\b/g) || []).map(s => s.replace(/\s/g, '')).filter(v => !OWN.test(v)); r.vat = vats[0] || '';
-    const rm = text.match(/(bestell(?:ung)?(?:s)?[-\s]?(?:nr\.?|nummer|no\.?)|auftrags?[-\s]?(?:nr\.?|nummer)|ihre?\s+bestellung|po[-\s]?(?:nr\.?|number|no\.?)|order\s?(?:no\.?|number)|bestellnr\.?)\s*[.:#]?\s*([A-Z0-9][A-Z0-9\-\/]{2,})/i);
-    if (rm) r.ref = rm[2];
-    if (/brutto|inkl\.?\s*(mwst|ust)/i.test(text) && !/netto|zzgl\.?\s*(mwst|ust)|exkl/i.test(text)) r.net = false;
-    // Lieferadresse
-    const kw = /(liefer(an)?schrift|lieferadresse|versandadresse|anliefer(ung|adresse)|warenempfänger|lieferung an|ship to|delivery address)/i;
-    for (let i = 0; i < lines.length && !r.ship; i++) { const s = lines[i].segs.find(s => kw.test(s.t)); if (s) r.ship = parseAddrBlock(blockAt(lines, i, s.x)); }
-    // Absender = Kunde: erste Adresse mit PLZ, die nicht unsere ist (meist Briefkopf / Absenderzeile)
-    for (let i = 0; i < Math.min(lines.length, 60) && !r.bill; i++) {
-      for (const s of lines[i].segs) {
-        if (OWN.test(s.t) || kw.test(s.t)) continue;
-        const one = s.t.split(/\s[·•|,–-]\s|\s{2,}/).map(x => x.trim()).filter(Boolean); // Absenderzeile „Firma · Straße 1 · 12345 Ort“
-        if (one.length >= 3 && one.some(x => /^\d{5}\s/.test(x))) { const a = parseAddrBlock(one); if (a) { r.bill = a; break; } }
+    const r = { emails: [], vat: '', ref: '', offer: null, custNo: null, net: true, ship: null, bill: null, items: [], unmatched: [], firmHints: [] };
+    r.emails = [...new Set((text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) || []).map(s => s.toLowerCase().replace(/\.$/, '')))].filter(e => !OWN.test(e) && !/^(rechnung|xrechnung|invoice|buchhaltung|info|noreply|no-reply)/i.test(e));
+    const vk = text.match(/(ust[-.\s]?id[\w.\-]*|ustidentnummer|umsatzsteuer[-\s]?id[\w\-]*|vat[\s\-]?(no|id|number)?)\.?:?\s*\n?\s*((DE|AT|FR|NL|BE|IT|ES|PL|LU|DK|CZ)\s?\d(?:\s?\d){7,11})/i);
+    r.vat = vk ? vk[3].replace(/\s/g, '') : ((text.match(/\bDE\d{9}\b/g) || []).find(v => !OWN.test(v)) || '');
+    if (OWN.test(r.vat)) r.vat = '';
+    // Bestellnummer: hinter dem Stichwort oder in der Zeile darunter (muss Ziffern enthalten)
+    const REFKW = /(bestell(?:ung)?(?:s)?[-\s]?(?:nr\.?|nummer|no\.?)|bestellnummer|bestellung(?:\s+nr\.?)?|auftrags?[-\s]?(?:nr\.?|nummer)|po[-\s]?(?:nr\.?|number|no\.?)|order\s?(?:no\.?|number))(?:\s*\/\s*datum)?/i;
+    const goodRef = s => s && /\d{3,}/.test(s) && !/^\d{1,2}\.\d{1,2}\.\d{2,4}$/.test(s);
+    const REFTOK = /^([A-Z]{0,3}[0-9][A-Z0-9\-\/]{2,})/i;
+    for (let i = 0; i < lines.length && !r.ref; i++) {
+      for (const sg of lines[i].segs) {
+        const m = sg.t.match(REFKW); if (!m) continue;
+        const rest = sg.t.slice(m.index + m[0].length).replace(/^[\s.:#]+/, '');
+        let t1 = (rest.match(REFTOK) || [])[1];
+        if (!goodRef(t1) && !rest) { const nxt = lines[i].segs.find(z => z.x > sg.x + 5 && z.x < sg.x + 260); t1 = nxt && (nxt.t.match(REFTOK) || [])[1]; }
+        if (!goodRef(t1) && !rest) for (let k = i + 1; k <= i + 3 && k < lines.length && !goodRef(t1); k++) { const z = lines[k].segs.find(z => Math.abs(z.x - sg.x) < 120); t1 = z && (z.t.match(REFTOK) || [])[1]; }
+        if (goodRef(t1)) { r.ref = t1.replace(/\/$/, ''); break; }
       }
     }
-    if (!r.bill) { for (let i = 0; i < Math.min(lines.length, 40) && !r.bill; i++) { const s = lines[i].segs.find(s => /^(?:D-?\s?)?\d{5}\s+\S/.test(s.t) && !OWN.test(s.t)); if (s) { const blk = []; for (let k = Math.max(0, i - 4); k <= i; k++) { const t = lines[k].segs.filter(z => Math.abs(z.x - s.x) < 30).map(z => z.t).join(' '); if (t && !OWN.test(t) && !kw.test(t)) blk.push(t); } const a = parseAddrBlock(blk); if (a && (!r.ship || a.postalCode !== r.ship.postalCode || a.address1 !== r.ship.address1)) r.bill = a; } } }
-    r.firmHints = all.slice(0, 15).filter(s => /gmbh|ag\b|kg\b|mbh|e\.\s?k\.|ug\b|eg\b/i.test(s) && !OWN.test(s)).map(s => s.split('   ')[0]);
-    // Artikel
-    const PRICE = /\d{1,3}(?:\.\d{3})*,\d{2,4}\b|\b\d+\.\d{2}\b/g;
-    lines.forEach(l => {
-      const t = l.txt.replace(/\b\d{1,2}\.\d{1,2}\.\d{2,4}\b/g, ' '); if (OWN.test(t) && !/\d+,\d{2}/.test(t)) return;
-      const toks = t.split(/[\s|;]+/).map(x => x.replace(/^[^\w]+|[^\w]+$/g, '')).filter(Boolean);
-      let v = null, hit = '';
-      for (const k of toks) { if (/^\d{8}$|^\d{13}$/.test(k) && cat.byEan[k]) { v = cat.byEan[k]; hit = k; break; } }
-      const hasPrice = PRICE.test(t); PRICE.lastIndex = 0;
-      if (!v) for (const k of toks) { const c = cat.byNr[k.toLowerCase()]; if (c && (!/^\d{5}$/.test(k) || hasPrice || !new RegExp('\\b' + k + '\\s+[A-ZÄÖÜ][a-zäöüß]+').test(t))) { v = c; hit = k; break; } }
-      const prices = (t.match(PRICE) || []).map(deNum).filter(n => n > 0);
-      if (!v && (!prices.length || NOISE.test(t))) return;
-      if (!v && NOISE.test(t)) return;
-      // Menge
-      let qty = 0; const qm = t.match(/(\d+(?:,\d+)?)\s*(?:stk\.?|stück|st\.|stck\.?|pcs|pc\.?|x\b|st\b|pck|vpe)/i);
-      if (qm) qty = deNum(qm[1]);
-      if (!qty) { const ints = toks.filter(k => /^\d{1,4}$/.test(k) && k !== hit && !(t.match(PRICE) || []).some(p => p.includes(k + ',') || p.startsWith(k + '.'))).map(Number).filter(n => n > 0 && n < 10000); qty = ints.length ? ints[ints.length > 1 && ints[0] <= 3 && /^pos|^\d+\s/i.test(t) ? 1 : 0] : 1; }
-      let price = 0;
-      if (prices.length >= 2) { price = prices.find(p => prices.some(q => q !== p && Math.abs(q - p * qty) < 0.05)) || prices[0]; } else if (prices.length === 1) price = prices[0];
+    const om = text.match(/angebot(?:s)?[-\s]?(?:nr\.?|nummer)?\s*[.:#]?\s*(\d{5,6})/i); if (om) r.offer = Number(om[1]);
+    const km = text.match(/unsere\s+kunden(?:nummer|nr\.?)\s*(?:bei\s+ihnen)?\s*[.:]?\s*(\d{2,6})\b/i); if (km) r.custNo = Number(km[1]);
+    if (/brutto|inkl\.?\s*(mwst|ust)/i.test(text) && !/netto|zzgl\.?\s*(mwst|ust)|exkl|ohne\s+(mwst|ust)/i.test(text)) r.net = false;
+    for (let i = 0; i < lines.length && !r.ship; i++) { const s = lines[i].segs.find(s => ADR_KW.test(s.t)); if (s) r.ship = parseAddrBlock(blockAt(lines, i, s.x, ADR_KW)); }
+    for (let i = 0; i < lines.length && !r.bill; i++) { const s = lines[i].segs.find(s => BILL_KW.test(s.t)); if (s) r.bill = parseAddrBlock(blockAt(lines, i, s.x, BILL_KW)); }
+    // Absenderzeile „Firma · Straße 1 · 12345 Ort“ / „Firma - Postfach 1 - 12345 Ort“
+    let sender = null;
+    for (let i = 0; i < Math.min(lines.length, 60) && !sender; i++) for (const s of lines[i].segs) {
+      if (OWN.test(s.t) || ADR_KW.test(s.t)) continue;
+      const one = s.t.replace(/^(bestellung|bestellung\s+nr\.?\s*\S+)\s+/i, '').split(/\s[·•|,–-]\s/).map(x => x.trim()).filter(Boolean);
+      if (one.length >= 3 && one.some(x => /^\d{5}\s/.test(x))) { const a = parseAddrBlock(one); if (a) { sender = a; break; } }
+    }
+    if (!r.bill) r.bill = sender;
+    r.firmHints = [sender && sender.name1, r.bill && r.bill.name1, r.ship && r.ship.name1].filter(Boolean);
+    // ---- Artikel: Positionen können über mehrere Zeilen gehen (Menge/Preis in einer Zeile, Artikelnummer darunter oder umgekehrt)
+    const PRICE = /\d{1,3}(?:\.\d{3})*,\d{2,4}\b|\b\d+\.\d{1,2}\b/g;
+    const QTY = /(\d+(?:[.,]\d+)?)\s*(?:stk\.?|stück|st\.?|stck\.?|pcs|pc\.?|x\b|vpe|pack)(?![a-zäöü])/i;
+    const norm = s => s.toLowerCase().replace(/×/g, 'x').replace(/(\d+)\s*x\s*(\d+)(?:\s*cm)?/g, (m, a, b) => Math.min(+a, +b) + 'x' + Math.max(+a, +b));
+    const ED = ['silk-a', 'greensilk', 'green silk', 'gold', 'black', 'silk'];
+    const edOf = s => { s = norm(s); return ED.find(e => s.includes(e)) || ''; };
+    const findV = t => {
+      const toks = t.split(/[\s|;:]+/).map(x => x.replace(/^[^\w]+|[^\w]+$/g, '')).filter(Boolean);
+      for (const k of toks) if (/^\d{8}$|^\d{13}$/.test(k) && cat.byEan[k]) return { v: cat.byEan[k], hit: k };
+      for (const k of toks) { const c = cat.byNr[k.toLowerCase()]; if (c && (!/^\d{5}$/.test(k) || !new RegExp('\\b' + k + '\\s+[A-ZÄÖÜ][a-zäöüß]{3,}').test(t) || /\d+,\d{2}/.test(t))) return { v: c, hit: k }; }
+      return null;
+    };
+    const fuzzy = t => {
+      const lw = new Set(norm(t).split(/[^a-zäöüß0-9x\-]+/).filter(w => w.length >= 3)), ed = edOf(t);
+      let best = null, bs = 0, second = 0;
+      cat.vars.forEach(c => { if (ed && edOf(c._name) !== ed) return; if (!ed && edOf(c._name) && /firemat/i.test(t) === false) return; const nw = norm(c._name).split(/[^a-zäöüß0-9x\-]+/).filter(w => w.length >= 3); let s = 0, size = false; nw.forEach(w => { if (lw.has(w)) { s += /\dx\d/.test(w) ? 3 : 1; if (/\dx\d/.test(w)) size = true; } }); if (/\dx\d/.test(norm(t)) && !size) return; if (s > bs) { second = bs; bs = s; best = c; } else if (s > second) second = s; });
+      return best && bs >= 4 && bs > second ? best : null;
+    };
+    const info = raw => {
+      const t = raw.replace(/\b\d{1,2}\.\d{1,2}\.\d{2,4}\b/g, ' ');
+      const qm = t.match(QTY); const qty = qm ? deNum(qm[1]) : 0;
+      const tp = qm ? t.replace(qm[0], ' ') : t;
+      const prices = (tp.match(PRICE) || []).map(deNum).filter(n => n > 0);
       const dm = t.match(/(\d+(?:,\d+)?)\s*%/); const disc = dm && ![19, 7, 20, 0].includes(deNum(dm[1])) ? deNum(dm[1]) : 0;
-      if (!v) { // unsicher: Name/Maß vergleichen
-        const norm = s => s.toLowerCase().replace(/×/g, 'x').replace(/(\d+)\s*x\s*(\d+)/g, '$1x$2');
-        const lw = new Set(norm(t).split(/[^a-zäöüß0-9x]+/).filter(w => w.length >= 3));
-        let best = null, bs = 0, second = 0;
-        cat.vars.forEach(c => { const nw = norm(c._name).split(/[^a-zäöüß0-9x]+/).filter(w => w.length >= 3); let s = 0; nw.forEach(w => { if (lw.has(w)) s += /\dx\d/.test(w) ? 3 : 1; }); if (s > bs) { second = bs; bs = s; best = c; } else if (s > second) second = s; });
-        if (best && bs >= 4 && bs > second) r.items.push({ v: best, qty, price, disc, line: t, sure: false });
-        else if (prices.length && qty && !/(summe|gesamt|mwst|ust|umsatzsteuer|versand|porto|fracht|rabatt|skonto|datum|bestellung|seite)/i.test(t)) r.unmatched.push(l.txt);
+      return { t, qty, prices, disc, noise: /(summe|gesamt|mwst|ust\b|umsatzsteuer|versand|porto|fracht|rabattsumme|skonto|uhr\b|lieferbed|zahlungsbed|mehrwertsteuer|iban|bic)/i.test(t) };
+    };
+    const unitPrice = (prices, qty) => prices.length >= 2 ? (prices.find(p => prices.some(q => q !== p && Math.abs(q - p * (qty || 1)) < 0.05)) || prices[prices.length - 2]) : (prices[0] || 0);
+    let cur = null, buf = []; const done = [];
+    const close = () => { if (cur) done.push(cur); cur = null; };
+    lines.forEach((l, idx) => {
+      if (/^[_=\-\s]{8,}$/.test(l.txt)) { close(); buf = []; return; }
+      if (OWN.test(l.txt) && !/\d+,\d{2}/.test(l.txt)) return;
+      const f = info(l.txt), m = findV(f.t), hasQP = !f.noise && f.prices.length && (f.qty || f.prices.length >= 2);
+      if (m) {
+        if (cur && !cur.v && cur.prices && idx - cur.idx <= 4) { cur.v = m.v; cur.sure = true; close(); return; }
+        buf = []; close(); cur = { v: m.v, sure: true, idx, qty: f.qty, prices: f.noise ? [] : f.prices, disc: f.disc, line: l.txt };
+        if (cur.prices.length) close(); return;
+      }
+      if (hasQP) {
+        if (cur && cur.v && !cur.prices.length && idx - cur.idx <= 3) { cur.qty = cur.qty || f.qty; cur.prices = f.prices; cur.disc = cur.disc || f.disc; close(); return; }
+        close(); cur = { v: null, idx, qty: f.qty, prices: f.prices, disc: f.disc, line: l.txt, desc: buf.slice(-2) }; buf = []; return;
+      }
+      if (cur && !cur.v && cur.desc && idx - cur.idx <= 4 && !f.noise) cur.desc.push(l.txt);
+      else if (!f.noise && !/^[_=\-\s]+$/.test(l.txt)) buf.push(l.txt); else buf = [];
+    });
+    close();
+    done.forEach(c => {
+      if (!c.v) { const fz = fuzzy([c.line, ...(c.desc || [])].join(' ')); if (fz) { c.v = fz; c.sure = false; } }
+      if (!c.v) {
+        if (c.qty || c.prices.length >= 2) {
+          const txt = (c.line + ' ' + (c.desc || []).join(' ')).replace(/\s+/g, ' ').trim();
+          // reine Summenzeile ohne Beschreibung nicht melden
+          if (/[a-zäöü]{4,}/i.test(txt.replace(/stück|stk|einheit/gi, '')) && !/basispreis|grüß|gesamt/i.test(txt)) r.unmatched.push(txt.replace(/[_=]{3,}/g, '').trim());
+        }
         return;
       }
-      r.items.push({ v, qty, price, disc, line: t, sure: true });
+      let qty = c.qty, price = 0;
+      if (!qty && c.prices.length >= 2) { const last = Math.max(...c.prices); const p = c.prices.find(p => p < last && Math.abs(last / p - Math.round(last / p)) < 0.01); if (p) { qty = Math.round(last / p); price = p; } }
+      qty = qty || 1; price = price || unitPrice(c.prices, qty);
+      r.items.push({ v: c.v, qty, price, disc: c.disc || 0, line: c.line, sure: c.sure });
     });
     return r;
   }
@@ -1012,12 +1059,14 @@
       // Kunde suchen
       let found = null, how = '';
       const q = async s => { try { return (await api('/rest/accounts/contacts?itemsPerPage=5&with=accounts,options&fullText=' + encodeURIComponent(s))).entries || []; } catch (e) { return []; } };
-      for (const e of r.emails) { const l = await q(e); if (l.length) { found = l[0]; how = 'E-Mail ' + e; break; } }
+      if (r.offer) { try { const ofr = await api('/rest/orders/' + r.offer + '?with[]=orderReferences'); const cid = ((ofr.relations || []).find(x => x.referenceType === 'contact') || {}).referenceId; if (ofr.typeId === 7 && cid) { const c = await api('/rest/accounts/contacts/' + cid + '?with[]=accounts&with[]=options'); if (c && c.id) { found = c; how = 'Angebot ' + r.offer; } } } catch (e) {} }
+      if (!found && r.custNo) { try { const c = await api('/rest/accounts/contacts/' + r.custNo + '?with[]=accounts&with[]=options'); if (c && c.id) { found = c; how = 'Kundennummer ' + r.custNo; } } catch (e) {} }
+      for (const e of r.emails) { if (found) break; const l = await q(e); if (l.length) { found = l[0]; how = 'E-Mail ' + e; break; } }
       if (!found && r.vat) { const l = await q(r.vat); if (l.length) { found = l[0]; how = 'USt-ID ' + r.vat; } }
-      for (const n of [r.bill && r.bill.name1, ...r.firmHints].filter(Boolean)) { if (found) break; const l = await q(n.slice(0, 40)); if (l.length === 1) { found = l[0]; how = 'Firma „' + n + '“'; } }
+      for (const n of [...new Set(r.firmHints)]) { if (found) break; const l = await q(n.slice(0, 40)); if (l.length === 1) { found = l[0]; how = 'Firma „' + n + '“'; } }
       if (found) {
         if (MODE !== 'find') root.querySelector('#c-kunde .tabs button[data-m=find]').click();
-        await pickCustomer(found);
+        await pickCustomer(found); await loadHist(CUST);
         log.push(`✔ Kunde gefunden (${esc(how)}): <b>${esc(CUST.name)}</b> · Kunde ${found.id}`);
         if (r.ship) {
           const same = a => a && String(a.postalCode || '') === r.ship.postalCode && String(a.address1 || '').toLowerCase().slice(0, 6) === String(r.ship.address1 || '').toLowerCase().slice(0, 6);
@@ -1045,6 +1094,8 @@
         log.push(`✔ ${r.items.length} Artikel übernommen (Preise ${r.net ? 'netto' : 'brutto'} aus PDF)${uns ? ` · <b style="color:#b05a00">${uns} unsicher zugeordnet – bitte prüfen</b>` : ''}`);
       } else log.push('⚠ Keine Artikel erkannt – bitte von Hand hinzufügen');
       if (r.unmatched.length) log.push('⚠ Nicht zugeordnet (bitte von Hand):<br>' + r.unmatched.slice(0, 8).map(s => '· ' + esc(s.slice(0, 120))).join('<br>'));
+      if (r.offer) log.push(`ℹ Bestellung bezieht sich auf <b>Angebot ${r.offer}</b>` + (OFFERS.some(o => o.id === r.offer) ? ' – wird beim Erstellen damit verknüpft' : ''));
+      if (r.offer && OFFERS.some(o => o.id === r.offer)) { OFFER_SRC = r.offer; offerBanner(); }
       if (r.ref) { $('#f-ref').value = r.ref; log.push('✔ Bestellnummer des Kunden: <b>' + esc(r.ref) + '</b>'); }
       $('#f-type').value = '1'; $('#f-type').dispatchEvent(new Event('change'));
       box.innerHTML = `<b>📄 ${esc(file.name)} eingelesen</b> – bitte alles prüfen, dann unten „Auftrag erstellen“.<br>${log.join('<br>')}<details style="margin-top:6px"><summary>Text der PDF anzeigen</summary><pre style="white-space:pre-wrap;font-size:11px;max-height:260px;overflow:auto">${esc(lines.map(l => l.txt).join('\n'))}</pre></details>`;
