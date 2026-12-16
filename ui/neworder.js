@@ -132,6 +132,7 @@
    <div class="muted" id="a-hint">Erst Kunde wählen oder neu anlegen.</div>
    <div id="a-form" style="display:none">
     <b>Rechnungsadresse</b>
+    <div id="a-billsel" style="display:none;margin:4px 0 6px"><label>Rechnungsadresse wählen <span id="a-billcnt" class="muted"></span></label><select id="a-billdd" style="width:100%"></select></div>
     <div id="a-bill" data-mlabel="E-Mail für Rechnungen"></div>
     <div id="a-shipsel" style="display:none;margin-top:10px"><label>Lieferadresse wählen <span id="a-shipcnt" class="muted"></span></label><select id="a-shipdd" style="width:100%"></select></div>
     <label style="display:flex;gap:6px;align-items:center;margin-top:10px;font-size:13px;color:#1d2a33"><input type="checkbox" id="a-same" checked style="width:auto"> Lieferadresse = Rechnungsadresse</label>
@@ -244,7 +245,7 @@
   root.querySelectorAll('#c-kunde .tabs button').forEach(b => b.onclick = () => {
     MODE = b.dataset.m; root.querySelectorAll('#c-kunde .tabs button').forEach(x => x.classList.toggle('on', x === b));
     $('#k-find').style.display = MODE === 'find' ? '' : 'none'; $('#k-new').style.display = MODE === 'new' ? '' : 'none';
-    if (MODE === 'new') { CUST = null; $('#a-shipsel').style.display = 'none'; $('#k-sel').innerHTML = ''; $('#a-hint').style.display = 'none'; $('#a-form').style.display = ''; addrForm($('#a-bill'), { name1: $('#n-firma').value, name2: $('#n-vn').value, name3: $('#n-nn').value, countryId: 1 }); }
+    if (MODE === 'new') { CUST = null; $('#a-shipsel').style.display = 'none'; $('#a-billsel').style.display = 'none'; $('#k-sel').innerHTML = ''; $('#a-hint').style.display = 'none'; $('#a-form').style.display = ''; addrForm($('#a-bill'), { name1: $('#n-firma').value, name2: $('#n-vn').value, name3: $('#n-nn').value, countryId: 1 }); }
     else { $('#a-form').style.display = CUST ? '' : 'none'; $('#a-hint').style.display = CUST ? 'none' : ''; }
     gate();
   });
@@ -283,7 +284,7 @@
       <div class="row" id="e-terms" style="margin-top:6px"><div class="s"><label>Zahlungsziel (Tage)</label><input id="e-ziel" value="${CUST.ziel || ''}" placeholder="z. B. 14"${CUST.ziel ? '' : ' class="bad"'}></div><div class="s"><label>Valuta (Tage)</label><input id="e-valuta" value="${CUST.valuta || ''}" placeholder="z. B. 14"${CUST.valuta ? '' : ' class="bad"'}></div><div style="align-self:end" class="muted">${acc ? 'gespeichert bei Firma „' + esc(acc.companyName) + '“' : 'gespeichert beim Kontakt'}${CUST.ziel ? '' : ' · <b style="color:#c00000">noch nicht hinterlegt</b>'}</div></div></div>`;
     root.querySelectorAll('#e-ziel,#e-valuta').forEach(i => i.oninput = () => i.classList.toggle('bad', !(num(i.value) > 0)));
     if (ZUG) { const er = document.createElement('div'); er.id = 'e-erech'; $('#k-sel .sel').appendChild(er); renderErech(); }
-    $('#k-clear').onclick = e => { e.preventDefault(); OFFERS = []; OFFER_SRC = null; offerBanner(); CUST = null; $('#a-shipsel').style.display = 'none'; HIST = {}; HIST_FOR = null; renderPos(); $('#k-sel').innerHTML = ''; $('#a-form').style.display = 'none'; $('#a-hint').style.display = ''; $('#k-q').focus(); gate(); };
+    $('#k-clear').onclick = e => { e.preventDefault(); $('#a-billsel').style.display = 'none'; OFFERS = []; OFFER_SRC = null; offerBanner(); CUST = null; $('#a-shipsel').style.display = 'none'; HIST = {}; HIST_FOR = null; renderPos(); $('#k-sel').innerHTML = ''; $('#a-form').style.display = 'none'; $('#a-hint').style.display = ''; $('#k-q').focus(); gate(); };
     gate(); payTerms(); loadHist(CUST);
     $('#a-hint').style.display = 'none'; $('#a-form').style.display = '';
     addrForm($('#a-bill'), b);
@@ -291,11 +292,22 @@
     $('#a-same').checked = same; $('#a-shipwrap').style.display = same ? 'none' : '';
     if (!same) addrForm($('#a-ship'), s); else $('#a-ship').innerHTML = '';
     $('#a-shipmailwrap').style.display = same ? '' : 'none'; $('#a-shipmail').value = '';
+    CUST.bills = arr(bills).filter(x => x && x.id); billSelect();
     CUST.ships = arr(ships).filter(x => x && x.id && x.id !== b.id);
     shipSelect(same ? 'same' : String(s.id));
   }
   // Mehrere hinterlegte Lieferadressen (Filialen usw.) zur Auswahl
   const adrLabel = a => [a.name1, [a.name2, a.name3].filter(Boolean).join(' '), [a.address1, a.address2].filter(Boolean).join(' '), [a.postalCode, a.town].filter(Boolean).join(' '), a.countryId && a.countryId != 1 ? CNAME(CTRY[a.countryId] || '') : ''].filter(Boolean).join(' · ');
+  function billSelect() {
+    const box = $('#a-billsel'), dd = $('#a-billdd'), L = (CUST && CUST.bills) || [];
+    if (!CUST || MODE !== 'find' || L.length < 2) { box.style.display = 'none'; return; }
+    box.style.display = '';
+    $('#a-billcnt').textContent = `(${L.length} hinterlegt)`;
+    dd.innerHTML = L.map(a => `<option value="${a.id}">${esc(adrLabel(a))}</option>`).join('');
+    dd.value = String(CUST.billId);
+    dd.onchange = () => { const a = L.find(x => String(x.id) === dd.value); if (!a) return; CUST.billId = a.id; CUST.bill = a; addrForm($('#a-bill'), a); };
+  }
+  const sameAdr = (a, p) => { if (!a || !p) return false; const st = x => String(x || '').toLowerCase().replace(/stra(ss|ß)e|str\.?/g, 'str').replace(/[^a-z0-9äöü]/g, '').slice(0, 8); return st(a.address1) === st(p.address1) && (String(a.postalCode || '') === String(p.postalCode || '') || String(a.town || '').toLowerCase() === String(p.town || '').toLowerCase()); };
   function shipSelect(val) {
     const box = $('#a-shipsel'), dd = $('#a-shipdd'), L = (CUST && CUST.ships) || [];
     if (!CUST || MODE !== 'find') { box.style.display = 'none'; return; }
@@ -917,7 +929,7 @@
   const PLZ_RE = /^(?:(D|DE|A|AT)-?\s?)?(\d{4,5})\s+(\S.*)$/i;
   function parseAddrBlock(L) {
     L = L.map(s => String(s || '').replace(/^[<>\s]+|[<>\s]+$/g, '').trim()).filter(s => s && !OWN.test(s) && !/^(deutschland|germany)$/i.test(s));
-    const pi = L.findIndex(s => /^(?:D-?\s?|DE-?\s?)?\d{5}\s+\S/.test(s) || /^(?:A-?\s?|AT-?\s?)\d{4}\s+\S/.test(s));
+    const pi = L.findIndex(s => /^(?:D-?\s?|DE-?\s?)?(?!00)\d{5}\s+[A-ZÄÖÜa-zäöü]/.test(s) || /^(?:A-?\s?|AT-?\s?)\d{4}\s+[A-ZÄÖÜ]/.test(s));
     if (pi < 1) return null;
     const pm = L[pi].match(PLZ_RE);
     const a = { postalCode: pm[2], town: pm[3].replace(/\s+(Deutschland|Germany|Österreich|Austria)$/i, '').trim(), countryId: 1 };
@@ -925,7 +937,7 @@
     const cid = Object.keys(CTRY).find(id => CTRY[id] === iso); if (cid) a.countryId = Number(cid);
     const si = pi - 1; const sm = L[si].match(/^(.*?[^\d\s].*?)\s+(\d+\s?[a-zA-Z]?(?:\s?[-\/]\s?\d+\s?[a-zA-Z]?)?)$/);
     if (sm && !/postfach/i.test(L[si])) { a.address1 = sm[1].replace(/,$/, ''); a.address2 = sm[2].replace(/\s/g, ''); } else { a.address1 = L[si]; a.address2 = ''; }
-    const names = L.slice(Math.max(0, si - 4), si).filter(n => !/^(bitte|liefer|rechnungs|ansprech|tel|fax|e-?mail)/i.test(n));
+    const names = L.slice(Math.max(0, si - 4), si).filter(n => !/^(bitte|liefer|rechnungs|ansprech|tel|fax|e-?mail)|^firma:?$/i.test(n)).reduce((acc, n) => { if (acc.length && /^(gmbh|ag\b|kg\b|&\s?co|co\.?\s?kg|mbh|e\.\s?v\.|ug\b|ohg|se\b)/i.test(n)) acc[acc.length - 1] += ' ' + n; else acc.push(n); return acc; }, []);
     // 1. Zeile = Firma/Einrichtung, „Herr/Frau/z.Hd.“ = Person, Rest (Abteilung, Warenannahme, Zeiten) = Adresszusatz
     const pIdx = names.findIndex(n => /^(herrn?|frau|z\.?\s?hd|attn|ansprechpartner|wempf)/i.test(n));
     a.name1 = names[0] && names[0] !== names[pIdx] ? names[0] : '';
@@ -936,7 +948,7 @@
     return a;
   }
   const ADR_KW = /(liefer(an)?schrift|lieferadresse|versandadresse|anliefer(ung|adresse)|warenempfänger|lieferung an|liefern sie an|ship to|delivery address)/i;
-  const BILL_KW = /(rechnungs(an)?schrift|rechnungsadresse|rechnung an|bill to|invoice address)/i;
+  const BILL_KW = /(rechnungs(an)?schrift|rechnungsadresse|rechnung\s+an\b|bill to|invoice address)/i;
   function blockAt(lines, i, x0, kw) { // Zeilen unter einem Stichwort in derselben Spalte (oder alles in einer Zeile mit Kommas)
     const first = lines[i].segs.find(s => Math.abs(s.x - x0) < 4);
     const after = first ? first.t.replace(new RegExp('^.*?' + kw.source + '\\s*:?\\s*', 'i'), '').trim() : '';
@@ -960,8 +972,8 @@
     if (OWN.test(r.vat)) r.vat = '';
     // Bestellnummer: hinter dem Stichwort oder in der Zeile darunter (muss Ziffern enthalten)
     const REFKW = /(bestell(?:ung)?(?:s)?[-\s]?(?:nr\.?|nummer|no\.?)|bestellnummer|bestellung(?:\s+nr\.?)?|auftrags?[-\s]?(?:nr\.?|nummer)|po[-\s]?(?:nr\.?|number|no\.?)|order\s?(?:no\.?|number))(?:\s*\/\s*datum)?/i;
-    const goodRef = s => s && /\d{3,}/.test(s) && !/^\d{1,2}\.\d{1,2}\.\d{2,4}$/.test(s);
-    const REFTOK = /^([A-Z]{0,3}[0-9][A-Z0-9\-\/]{2,})/i;
+    const goodRef = s => !!s && (s.match(/\d/g) || []).length >= 4 && !/^\d{1,2}\.\d{1,2}\.\d{2,4}$/.test(s);
+    const REFTOK = /^([A-Z0-9][A-Z0-9\-\/.]{3,})/i;
     for (let i = 0; i < lines.length && !r.ref; i++) {
       for (const sg of lines[i].segs) {
         const m = sg.t.match(REFKW); if (!m) continue;
@@ -981,8 +993,14 @@
     let sender = null;
     for (let i = 0; i < Math.min(lines.length, 60) && !sender; i++) for (const s of lines[i].segs) {
       if (OWN.test(s.t) || ADR_KW.test(s.t)) continue;
-      const one = s.t.replace(/^(bestellung|bestellung\s+nr\.?\s*\S+)\s+/i, '').split(/\s[·•|,–-]\s/).map(x => x.trim()).filter(Boolean);
-      if (one.length >= 3 && one.some(x => /^\d{5}\s/.test(x))) { const a = parseAddrBlock(one); if (a) { sender = a; break; } }
+      const one = s.t.replace(/^(bestellung|bestellung\s+nr\.?\s*\S+)\s+/i, '').split(/\s[·•|,–-]\s/).map(x => x.trim().replace(/^D-\s?(?=\d{5}\s)/, '')).filter(Boolean);
+      if (one.length >= 3 && one.some(x => /^\d{5}\s/.test(x))) {
+        // „Firma · Postfach 1 · 12345 Ort · Straße 2 · 12346 Ort“ → Hausadresse statt Postfach
+        const pz = one.map((x, k) => /^\d{5}\s/.test(x) ? k : -1).filter(k => k > 0);
+        const cands = pz.map(k => parseAddrBlock([one[0], one[k - 1], one[k]])).filter(Boolean);
+        const a = cands.find(c => !/postfach/i.test(c.address1)) || cands[0];
+        if (a && (!sender || /postfach/i.test(sender.address1))) { sender = a; if (!/postfach/i.test(a.address1)) break; }
+      }
     }
     if (!r.bill) r.bill = sender;
     r.firmHints = [sender && sender.name1, r.bill && r.bill.name1, r.ship && r.ship.name1].filter(Boolean);
@@ -993,9 +1011,11 @@
     const ED = ['silk-a', 'greensilk', 'green silk', 'gold', 'black', 'silk'];
     const edOf = s => { s = norm(s); return ED.find(e => s.includes(e)) || ''; };
     const findV = t => {
+      const ex = t.match(/ihre\s+(?:art(?:ikel)?\.?[-\s]?nr\.?|artikelnummer|materialnummer|mat\.?-?nr\.?)\s*:?\s*([A-Z0-9][A-Z0-9\-]{2,})/i);
+      if (ex) { const k = ex[1]; if (cat.byNr[k.toLowerCase()]) return { v: cat.byNr[k.toLowerCase()], hit: k }; if (cat.byEan[k]) return { v: cat.byEan[k], hit: k }; }
       const toks = t.split(/[\s|;:]+/).map(x => x.replace(/^[^\w]+|[^\w]+$/g, '')).filter(Boolean);
-      for (const k of toks) if (/^\d{8}$|^\d{13}$/.test(k) && cat.byEan[k]) return { v: cat.byEan[k], hit: k };
       for (const k of toks) { const c = cat.byNr[k.toLowerCase()]; if (c && (!/^\d{5}$/.test(k) || !new RegExp('\\b' + k + '\\s+[A-ZÄÖÜ][a-zäöüß]{3,}').test(t) || /\d+,\d{2}/.test(t))) return { v: c, hit: k }; }
+      for (const k of toks) if (/^\d{8}$|^\d{13}$/.test(k) && cat.byEan[k]) return { v: cat.byEan[k], hit: k };
       return null;
     };
     const fuzzy = t => {
@@ -1017,10 +1037,11 @@
     const close = () => { if (cur) done.push(cur); cur = null; };
     lines.forEach((l, idx) => {
       if (/^[_=\-\s]{8,}$/.test(l.txt)) { close(); buf = []; return; }
-      if (OWN.test(l.txt) && !/\d+,\d{2}/.test(l.txt)) return;
+      if (/vilbeler|60388|DE ?254 ?290 ?293/i.test(l.txt) && !/\d+,\d{2}/.test(l.txt)) return;
       const f = info(l.txt), m = findV(f.t), hasQP = !f.noise && f.prices.length && (f.qty || f.prices.length >= 2);
       if (m) {
         if (cur && !cur.v && cur.prices && idx - cur.idx <= 4) { cur.v = m.v; cur.sure = true; close(); return; }
+        const lastD = done[done.length - 1]; if (!cur && lastD && lastD.v && lastD.prices && lastD.prices.length && idx - lastD.idx <= 3 && !f.prices.length && !f.qty) return; // 2. Kennung derselben Position (z. B. EAN unter der Art.-Nr.)
         buf = []; close(); cur = { v: m.v, sure: true, idx, qty: f.qty, prices: f.noise ? [] : f.prices, disc: f.disc, line: l.txt };
         if (cur.prices.length) close(); return;
       }
@@ -1068,11 +1089,18 @@
         if (MODE !== 'find') root.querySelector('#c-kunde .tabs button[data-m=find]').click();
         await pickCustomer(found); await loadHist(CUST);
         log.push(`✔ Kunde gefunden (${esc(how)}): <b>${esc(CUST.name)}</b> · Kunde ${found.id}`);
+        if (r.bill) {
+          const hb = (CUST.bills || []).find(a => sameAdr(a, r.bill));
+          if (hb) { if (hb.id !== CUST.billId) { CUST.billId = hb.id; CUST.bill = hb; addrForm($('#a-bill'), hb); billSelect(); } log.push('✔ Rechnungsadresse: hinterlegte Adresse passend zur PDF gewählt'); }
+          else log.push(`⚠ Rechnungsadresse aus der PDF (<b>${esc([r.bill.address1, r.bill.address2].join(' ') + ', ' + r.bill.postalCode + ' ' + r.bill.town)}</b>) ist beim Kunden nicht hinterlegt – bitte prüfen`);
+          // Lieferadressen-Liste neu (ohne aktuelle Rechnungsadresse)
+          CUST.ships = (CUST.shipsAll || CUST.ships || []);
+        }
         if (r.ship) {
-          const same = a => a && String(a.postalCode || '') === r.ship.postalCode && String(a.address1 || '').toLowerCase().slice(0, 6) === String(r.ship.address1 || '').toLowerCase().slice(0, 6);
           const dd = $('#a-shipdd');
-          if (same(CUST.bill)) { dd.value = 'same'; dd.onchange(); log.push('✔ Lieferadresse = Rechnungsadresse'); }
-          else { const hit = (CUST.ships || []).find(same); if (hit) { dd.value = String(hit.id); dd.onchange(); log.push('✔ Lieferadresse: hinterlegte Adresse gewählt'); } else { dd.value = 'new'; dd.onchange(); addrForm($('#a-ship'), r.ship); log.push('⚠ Lieferadresse aus PDF als <b>neue Lieferadresse</b> eingetragen – bitte prüfen'); } }
+          const pool = [...(CUST.ships || []), ...(CUST.bills || [])];
+          if (sameAdr(CUST.bill, r.ship)) { dd.value = 'same'; dd.onchange(); log.push('✔ Lieferadresse = Rechnungsadresse'); }
+          else { const hit = pool.find(a => sameAdr(a, r.ship)); if (hit) { if (![...dd.options].some(o => o.value == hit.id)) { CUST.ships = [...(CUST.ships || []), hit]; shipSelect(String(hit.id)); } dd.value = String(hit.id); dd.onchange(); log.push('✔ Lieferadresse: hinterlegte Adresse passend zur PDF gewählt'); } else { dd.value = 'new'; dd.onchange(); addrForm($('#a-ship'), r.ship); log.push('⚠ Lieferadresse aus PDF als <b>neue Lieferadresse</b> eingetragen – bitte prüfen'); } }
         }
       } else {
         root.querySelector('#c-kunde .tabs button[data-m=new]').click();
@@ -1115,7 +1143,7 @@
     $('#p-ship').value = '0'; $('#p-shipn').value = '0,00'; $('#k-sel').innerHTML = ''; $('#k-hits').style.display = 'none';
     $('#a-form').style.display = MODE === 'new' ? '' : 'none'; $('#a-hint').style.display = MODE === 'new' ? 'none' : '';
     if (MODE === 'new') addrForm($('#a-bill'), { countryId: 1 });
-    $('#a-shipsel').style.display = 'none'; $('#a-shipnew').checked = false;
+    $('#a-shipsel').style.display = 'none'; $('#a-billsel').style.display = 'none'; $('#a-shipnew').checked = false;
     $('#a-same').checked = true; $('#a-shipwrap').style.display = 'none'; $('#a-ship').innerHTML = ''; $('#a-shipmail').value = ''; $('#a-shipmailwrap').style.display = '';
     $('#c-done').style.display = 'none'; $('#f-msg').innerHTML = ''; total();
     root.querySelector('.wrap').scrollTop = 0; gate();
