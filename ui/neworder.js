@@ -62,6 +62,7 @@
 #kn .hits{border:1px solid #d5dde1;border-radius:5px;max-height:220px;overflow:auto;margin-top:4px}
 #kn .hit{padding:6px 9px;border-bottom:1px solid #eef2f4;cursor:pointer}
 #kn .hit:hover{background:#eef6fa}#kn .hit small{color:#6a7f89}
+#kn .lp{font-size:11.5px;color:#5b3fa8;margin-top:3px}#kn .lp b{color:#3d2a7a}#kn .lp button{padding:1px 7px;font-size:11px;margin-left:6px;background:#5b3fa8}#kn .lp .old{color:#888}
 #kn .sel{background:#e8f5ee;border:1px solid #9fd3b6;border-radius:6px;padding:8px 10px;margin-top:8px}
 #kn table{border-collapse:collapse;width:100%}
 #kn th{background:#dfe6ea;text-align:left;padding:6px;font-weight:600;white-space:nowrap}
@@ -276,8 +277,8 @@
       <div class="row" id="e-terms" style="margin-top:6px"><div class="s"><label>Zahlungsziel (Tage)</label><input id="e-ziel" value="${CUST.ziel || ''}" placeholder="z. B. 14"${CUST.ziel ? '' : ' class="bad"'}></div><div class="s"><label>Valuta (Tage)</label><input id="e-valuta" value="${CUST.valuta || ''}" placeholder="z. B. 14"${CUST.valuta ? '' : ' class="bad"'}></div><div style="align-self:end" class="muted">${acc ? 'gespeichert bei Firma „' + esc(acc.companyName) + '“' : 'gespeichert beim Kontakt'}${CUST.ziel ? '' : ' · <b style="color:#c00000">noch nicht hinterlegt</b>'}</div></div></div>`;
     root.querySelectorAll('#e-ziel,#e-valuta').forEach(i => i.oninput = () => i.classList.toggle('bad', !(num(i.value) > 0)));
     if (ZUG) { const er = document.createElement('div'); er.id = 'e-erech'; $('#k-sel .sel').appendChild(er); renderErech(); }
-    $('#k-clear').onclick = e => { e.preventDefault(); CUST = null; $('#k-sel').innerHTML = ''; $('#a-form').style.display = 'none'; $('#a-hint').style.display = ''; $('#k-q').focus(); gate(); };
-    gate(); payTerms();
+    $('#k-clear').onclick = e => { e.preventDefault(); CUST = null; HIST = {}; HIST_FOR = null; renderPos(); $('#k-sel').innerHTML = ''; $('#a-form').style.display = 'none'; $('#a-hint').style.display = ''; $('#k-q').focus(); gate(); };
+    gate(); payTerms(); loadHist(CUST);
     $('#a-hint').style.display = 'none'; $('#a-form').style.display = '';
     addrForm($('#a-bill'), b);
     const same = !s.id || s.id === b.id;
@@ -336,6 +337,38 @@
   $('#p-lock').style.gridColumn = '1/-1'; $('#c-pos').parentNode.insertBefore($('#p-lock'), $('#c-pos'));
 
   /* ---------- Positionen ---------- */
+  // Letzte Preise je Artikel für den gewählten Kunden (aus seinen alten Aufträgen/Angeboten)
+  let HIST = {}, HIST_FOR = null;
+  async function loadHist(c) {
+    HIST = {}; HIST_FOR = c ? c.contactId : null; if (!c) return renderPos();
+    try {
+      const L = [];
+      for (let pg = 1; pg <= 4; pg++) {
+        const j = await api(`/rest/orders?contactId=${c.contactId}&itemsPerPage=100&page=${pg}&sortBy=id&sortOrder=desc`);
+        L.push(...(j.entries || [])); if (j.isLastPage !== false || !(j.entries || []).length) break;
+      }
+      if (HIST_FOR !== c.contactId) return;
+      L.filter(o => [1, 7].includes(o.typeId)).forEach(o => {
+        const dt = ((o.dates || []).find(d => d.typeId == 2) || {}).date || o.createdAt || '';
+        (o.orderItems || []).filter(i => i.itemVariationId > 0 && [1, 2, 3].includes(i.typeId)).forEach(i => {
+          const a = (i.amounts || []).find(x => x.isSystemCurrency) || (i.amounts || [])[0]; if (!a) return;
+          const d = a.isPercentage ? (Number(a.discount) || 0) : 0;
+          const net = Number(a.priceNet ?? a.priceOriginalNet ?? 0), gr = Number(a.priceGross ?? a.priceOriginalGross ?? 0);
+          if (!(net > 0 || gr > 0)) return;
+          (HIST[i.itemVariationId] = HIST[i.itemVariationId] || []).push({ oid: o.id, offer: o.typeId === 7, date: String(dt).slice(0, 10), qty: Number(i.quantity) || 0, net: net * (1 - d / 100), gross: gr * (1 - d / 100), disc: d });
+        });
+      });
+      Object.values(HIST).forEach(a => a.sort((x, y) => y.oid - x.oid));
+    } catch (e) { HIST = {}; }
+    renderPos();
+  }
+  const dDE = d => d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(2, 4) : '';
+  function lastPriceHtml(p) {
+    const h = HIST[p.vid]; if (!CUST || !h || !h.length) return CUST && HIST_FOR === CUST.contactId ? '<div class="lp old">noch nie an diesen Kunden verkauft</div>' : '';
+    const l = h[0], same = Math.abs(l.gross - p.price) < 0.005;
+    const more = h.slice(1, 3).map(x => `${eur(x.net)} (${dDE(x.date)})`).join(' · ');
+    return `<div class="lp">Letzter Preis: <b>${eur(l.net)} netto</b> / ${eur(l.gross)} brutto · ${l.qty} Stk · ${l.offer ? 'Angebot' : 'Auftrag'} ${l.oid} vom ${dDE(l.date)}${same ? ' ✔' : ` <button data-lp title="Diesen Preis übernehmen">übernehmen</button>`}${more ? `<span class="old"> · davor ${more}</span>` : ''}</div>`;
+  }
   let POS = [];
   let pt;
   $('#p-q').oninput = () => { clearTimeout(pt); pt = setTimeout(findItem, 300); };
@@ -352,7 +385,7 @@
       const seen = new Set(); const list = [];
       res.forEach(r => (r.entries || []).forEach(v => { if (!seen.has(v.id)) { seen.add(v.id); list.push(v); } }));
       if (!list.length) { box.innerHTML = '<div class="hit muted">Nichts gefunden.</div>'; return; }
-      box.innerHTML = list.slice(0, 25).map(v => `<div class="hit" data-id="${v.id}"><b>${esc(v.number)}</b> · ${esc(v.name || v.itemId)}<br><small>${eur(priceOf(v))} brutto</small></div>`).join('');
+      box.innerHTML = list.slice(0, 25).map(v => `<div class="hit" data-id="${v.id}"><b>${esc(v.number)}</b> · ${esc(v.name || v.itemId)}<br><small>${eur(priceOf(v))} brutto${HIST[v.id] ? ` · <b style="color:#5b3fa8">zuletzt ${eur(HIST[v.id][0].net)} netto (${dDE(HIST[v.id][0].date)})</b>` : ''}</small></div>`).join('');
       box.querySelectorAll('.hit[data-id]').forEach(h => h.onclick = () => { addPos(list.find(v => v.id == h.dataset.id)); box.style.display = 'none'; $('#p-q').value = ''; $('#p-q').focus(); });
     } catch (e) { box.innerHTML = '<div class="hit err">' + esc(e.message) + '</div>'; }
   }
@@ -368,7 +401,7 @@
     renderPos(); gate();
   }
   function renderPos() {
-    $('#p-body').innerHTML = POS.map((p, i) => `<tr data-i="${i}"><td><b>${esc(p.number)}</b></td><td><input data-f="name" value="${esc(p.name)}"></td><td class="r"><input data-f="qty" value="${p.qty}" style="text-align:right"></td><td class="r"><input data-f="net" value="${fmt(p.price / VAT)}" style="text-align:right"></td><td class="r"><input data-f="price" value="${fmt(p.price)}" style="text-align:right"></td><td class="r"><input data-f="disc" value="${String(p.disc).replace('.', ',')}" style="text-align:right"></td><td class="r" data-sum>${eur(line(p))}</td><td><button class="sec" data-del title="Entfernen" style="padding:3px 8px">✕</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">Noch keine Artikel – oben suchen und anklicken.</td></tr>';
+    $('#p-body').innerHTML = POS.map((p, i) => `<tr data-i="${i}"><td><b>${esc(p.number)}</b></td><td><input data-f="name" value="${esc(p.name)}">${lastPriceHtml(p)}</td><td class="r"><input data-f="qty" value="${p.qty}" style="text-align:right"></td><td class="r"><input data-f="net" value="${fmt(p.price / VAT)}" style="text-align:right"></td><td class="r"><input data-f="price" value="${fmt(p.price)}" style="text-align:right"></td><td class="r"><input data-f="disc" value="${String(p.disc).replace('.', ',')}" style="text-align:right"></td><td class="r" data-sum>${eur(line(p))}</td><td><button class="sec" data-del title="Entfernen" style="padding:3px 8px">✕</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">Noch keine Artikel – oben suchen und anklicken.</td></tr>';
     $('#p-body').querySelectorAll('tr[data-i]').forEach(tr => {
       const p = POS[+tr.dataset.i];
       tr.querySelectorAll('input[data-f]').forEach(inp => inp.oninput = () => {
@@ -380,6 +413,7 @@
         tr.querySelector('[data-sum]').textContent = eur(line(p)); total();
       });
       tr.querySelector('[data-del]').onclick = () => { POS.splice(+tr.dataset.i, 1); renderPos(); };
+      const lb = tr.querySelector('[data-lp]'); if (lb) lb.onclick = () => { const l = HIST[p.vid][0]; p.price = Math.round(l.net * VAT * 100) / 100; if (Math.abs(p.price - l.gross) < 0.02) p.price = Math.round(l.gross * 100) / 100; renderPos(); };
     });
     total();
   }
@@ -770,7 +804,7 @@
   }
   function reset() {
     ORDER = null; EDIT = false; fillStatus(); payTerms(); applyState();
-    CUST = null; POS = []; renderPos();
+    CUST = null; HIST = {}; HIST_FOR = null; POS = []; renderPos();
     ['#k-q', '#n-firma', '#n-vat', '#n-vn', '#n-nn', '#n-mail', '#n-tel', '#f-ref', '#f-note', '#f-doctext'].forEach(s => $(s).value = ''); $('#n-ziel').value = '14'; $('#n-valuta').value = '14'; $('#n-class').value = String(B2B); syncErech();
     $('#p-ship').value = '0'; $('#p-shipn').value = '0,00'; $('#k-sel').innerHTML = ''; $('#k-hits').style.display = 'none';
     $('#a-form').style.display = MODE === 'new' ? '' : 'none'; $('#a-hint').style.display = MODE === 'new' ? 'none' : '';

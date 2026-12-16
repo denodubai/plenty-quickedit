@@ -1,4 +1,4 @@
-/* Keycoon – Reiter „Aufträge“ (v0.6, 29.11.2026)
+/* Keycoon – Reiter „Offene Aufträge“ (v0.7, 16.12.2026: Versand-Automatik Kleinpaket/Paket/Warenpost Int.)
    Gesamtansicht: Freigabe Versand (5) · B2B-Aufträge Adresse kontrollieren (5.1) · In Versandvorbereitung (4).
    Je Block nach Produktgruppe gruppiert (Kaufland-AT-Kategorie der Variante, Eigenschaft 37).
    Links anhaken → per Knopf in einen anderen Status schieben. Rückgängig schiebt zurück. */
@@ -115,6 +115,8 @@
 #ko .it.ab{color:#b05a00;font-weight:600}
 #ko select.shp{padding:3px 4px;border:1px solid #b9c4ca;border-radius:4px;font:inherit;background:#fff}
 #ko select.shp.wp{background:#fff3c4;border-color:#d6b43a}
+#ko .auto{font-size:11px;margin-top:3px;padding:2px 5px;border-radius:3px;line-height:1.3;white-space:normal;max-width:190px}#ko .auto small{color:#555}
+#ko .auto.kp{background:#fff3c4}#ko .auto.pak{background:#e6eef2}#ko .auto.wpi{background:#e8e1ff}#ko .auto.man{background:#eee;color:#555}#ko .auto.todo{outline:1px solid #d68a00}#ko .auto b{color:#1f7a45}
 #ko select.shp.saving{background:#fff6c7}#ko select.shp.ok{background:#d9f5df}#ko select.shp.err{background:#ffd6d6}
 #ko .it b{color:#1d2a33}
 #ko .neg{color:#999}
@@ -133,6 +135,7 @@
   <button class="mv51" data-to="5.1" data-l="B2B prüfen">B2B prüfen</button>
   <span class="sep">Versand:</span><span id="ko-shipbtns"></span>
   <span style="margin-left:auto;display:flex;gap:6px">
+   <button class="sec" id="ko-auto" title="Von-Hand-Markierungen der markierten Aufträge löschen und Versand-Automatik neu anwenden">🤖 Automatik anwenden</button>
    <button class="sec" id="ko-none">Auswahl leeren</button>
    <button class="sec" id="ko-undo">↶ Rückgängig</button>
    <button class="sec" id="ko-reload" title="Zwischenspeicher leeren und alles neu laden">⟳ Neu laden</button>
@@ -148,7 +151,7 @@
   const info = t => $('#ko-info').textContent = t;
   const stat = t => $('#ko-stat').textContent = t;
 
-  let ORDERS = [], VGROUP = {}, VNUM = {}, REF = {}, PAY = {}, PAYKEY = {}, SHIP = {}, CTRY = {}, SEL = new Set(), LAST = null, FOLD = {}, CHIP = 'Alle', lastClick = null;
+  let ORDERS = [], VGROUP = {}, VNUM = {}, VDIM = {}, REF = {}, PAY = {}, PAYKEY = {}, SHIP = {}, CTRY = {}, SEL = new Set(), LAST = null, FOLD = {}, CHIP = 'Alle', lastClick = null;
   try { FOLD = JSON.parse(localStorage.koFold || '{}'); } catch (e) {}
 
   async function pages(base) {
@@ -174,12 +177,12 @@
     const res = await Promise.all(chunks.map(c => api('/rest/items/variations?itemsPerPage=250&with=properties&id=' + c.join(','))));
     let vs = res.flatMap(j => j.entries || []);
     need.forEach(id => { VGROUP[id] = 'Sonstige'; });
-    vs.forEach(v => { const p = (v.properties || []).find(x => x.propertyId == 37); const val = p && p.relationValues && p.relationValues[0] && p.relationValues[0].value; VGROUP[v.id] = GROUPS[val] || 'Sonstige'; VNUM[v.id] = v.number; });
-    try { localStorage.koVG2 = JSON.stringify({ t: Date.now(), m: VGROUP, n: VNUM }); } catch (e) {}
+    vs.forEach(v => { VDIM[v.id] = { w: Number(v.weightG) || 0, l: Number(v.lengthMM) || 0, b: Number(v.widthMM) || 0, h: Number(v.heightMM) || 0 }; const p = (v.properties || []).find(x => x.propertyId == 37); const val = p && p.relationValues && p.relationValues[0] && p.relationValues[0].value; VGROUP[v.id] = GROUPS[val] || 'Sonstige'; VNUM[v.id] = v.number; });
+    try { localStorage.koVG3 = JSON.stringify({ t: Date.now(), m: VGROUP, n: VNUM, d: VDIM }); } catch (e) {}
   }
   async function load() {
     info('Lade Aufträge …'); SEL.clear();
-    if (!Object.keys(VGROUP).length) { try { const c = JSON.parse(localStorage.koVG2 || 'null'); if (c && Date.now() - c.t < 432e5) { Object.assign(VGROUP, c.m); Object.assign(VNUM, c.n || {}); } } catch (e) {} }
+    if (!Object.keys(VGROUP).length) { try { const c = JSON.parse(localStorage.koVG3 || 'null'); if (c && Date.now() - c.t < 432e5) { Object.assign(VGROUP, c.m); Object.assign(VNUM, c.n || {}); Object.assign(VDIM, c.d || {}); } } catch (e) {} }
     const [, os] = await Promise.all([loadMeta(), pages('/rest/orders?statusFrom=4&statusTo=6.1&itemsPerPage=250&with[]=addresses')]);
     ORDERS = os;
     ORDERS = ORDERS.filter(o => BLOCKS.some(b => b.id == o.statusId));
@@ -200,9 +203,64 @@
       o._items = o.orderItems.filter(i => i.typeId !== 6 && !(i.itemVariationId > 0 ? false : (/^\s*(discount|rabatt|coupon|gutschein)/i.test(dec(i.orderItemName)) || [4, 5, 7].includes(i.typeId) || ((i.amounts || [])[0] || {}).priceGross < 0)));
       o._txt = [o.id, o._ext, o._name, o._addr, o._ref, ...o._items.map(i => i.orderItemName)].join(' ').toLowerCase();
     });
+    ORDERS.forEach(o => o._auto = decideShip(o));
     buildChips(); buildShipBtns(); render(); count();
-    loadNotes();
+    loadNotes(); autoShip();
     info(`${ORDERS.length} Aufträge · Stand ${new Date().toLocaleTimeString().slice(0, 5)}`);
+  }
+
+  /* ---------- Versand-Automatik: Kleinpaket (Warenpost) / Paket / Warenpost International ----------
+     DHL Kleinpaket: max. 35,3 × 25 × 8 cm, 1000 g, Haftung nur 20 €.  Warenpost Int.: 35,3 × 25 × 10 cm, 1000 g.
+     Gewicht = Bruttogewicht der Varianten + 17 g Umschlag je Sendung.  FireMat-Tücher (außer Gold/Rollen) werden gefaltet. */
+  const ENVELOPE_G = 17, KP_MAX_G = 1000, KP_MAX_VALUE = 100, AUTO_STATUS = [4, 5, 5.1];
+  const shipIdBy = re => (Object.entries(SHIP).find(([, n]) => re.test(n)) || [])[0] || null;
+  const SHIP_KP = () => shipIdBy(/warenpost(?!.*int)|kleinpaket/i), SHIP_PAK = () => shipIdBy(/^paket/i) || shipIdBy(/paket/i), SHIP_WPI = () => shipIdBy(/warenpost.*int|international/i);
+  let MANUAL = {}; try { MANUAL = JSON.parse(localStorage.koShipManual || '{}'); } catch (e) {}
+  const saveManual = () => { try { const cut = Date.now() - 30 * 864e5; Object.keys(MANUAL).forEach(k => { if (MANUAL[k] < cut) delete MANUAL[k]; }); localStorage.koShipManual = JSON.stringify(MANUAL); } catch (e) {} };
+  function decideShip(o) {
+    const its = (o.orderItems || []).filter(i => i.itemVariationId > 0 && [1, 2, 3].includes(i.typeId) && Number(i.quantity) > 0);
+    if (!its.length) return null;
+    const P = (why, extra) => ({ k: 'PAK', why, ...extra });
+    let g = ENVELOPE_G, stack = 0;
+    for (const i of its) {
+      const d = VDIM[i.itemVariationId] || {}, q = Number(i.quantity), nm = dec(i.orderItemName).toLowerCase();
+      if (!(d.w > 0)) return P('Gewicht fehlt bei ' + (VNUM[i.itemVariationId] || i.itemVariationId));
+      g += d.w * q;
+      const fm = /firemat|feuerfeste unterlage|brandschutz(unterlage|matte)/.test(nm);
+      if (fm && /rolle|\b50\s?m\b/.test(nm)) return P('FireMat-Rolle');
+      if (fm && !/gold/.test(nm) && /silk|green|unterlage|matte/.test(nm) && !/tasche|mappe|koffer|rucksack/.test(nm)) { stack += 10 * q; continue; } // Tuch, wird gefaltet
+      const m = [d.l, d.b, d.h].sort((a, b) => b - a);
+      if (!(m[0] > 0)) return P('Maße fehlen bei ' + (VNUM[i.itemVariationId] || i.itemVariationId));
+      if (m[0] > 353 || m[1] > 250) return P(`zu groß (${Math.round(m[0] / 10)}×${Math.round(m[1] / 10)} cm)`);
+      stack += VGROUP[i.itemVariationId] === 'Schilder' ? Math.max(m[2], 2) + (q - 1) * 3 : Math.max(m[2], 2) * q; // Schilder lassen sich ineinander stapeln
+    }
+    const kg = g;
+    if (/otto/i.test(o._ref)) return P('Otto (Retourenlabel)', { g: kg });
+    if (g > KP_MAX_G) return P(`${(g / 1000).toFixed(2).replace('.', ',')} kg > 1 kg`, { g: kg });
+    if (o._sum > KP_MAX_VALUE) return P(`Wert ${eur(o._sum)} > ${KP_MAX_VALUE} € (Kleinpaket haftet nur bis 20 €)`, { g: kg });
+    if (o._abroad) return stack <= 100 ? { k: 'WPI', why: 'Ausland, klein & leicht', g: kg } : P(`zu dick (${Math.round(stack / 10)} cm)`, { g: kg });
+    return stack <= 80 ? { k: 'KP', why: 'klein & leicht', g: kg } : P(`zu dick (${Math.round(stack / 10)} cm > 8 cm)`, { g: kg });
+  }
+  const AUTO_LBL = { KP: 'Kleinpaket', PAK: 'Paket', WPI: 'Warenpost Int.' };
+  function autoTarget(a) { return a ? (a.k === 'KP' ? SHIP_KP() : a.k === 'WPI' ? SHIP_WPI() : SHIP_PAK()) : null; }
+  function autoHtml(o) {
+    const a = o._auto; if (!a) return '';
+    const t = autoTarget(a), gtxt = a.g ? ' · ' + a.g + ' g' : '';
+    if (MANUAL[o.id]) return `<div class="auto man" title="Von Hand gewählt – Automatik lässt diesen Auftrag in Ruhe. Vorschlag wäre: ${esc(AUTO_LBL[a.k])} (${esc(a.why)})">✋ von Hand</div>`;
+    if (a.k === 'WPI' && !t) return `<div class="auto wpi" title="${esc(a.why)}">📮 Vorschlag: Warenpost Int.${gtxt}<br><small>Versandprofil fehlt in Plenty</small></div>`;
+    const ok = t && String(t) === String(o._shipId);
+    return `<div class="auto ${a.k.toLowerCase()}${ok ? '' : ' todo'}" title="${esc(a.why)}">🤖 ${esc(AUTO_LBL[a.k])}${gtxt}${o._autoSet ? ' <b>✔ umgestellt</b>' : ok ? '' : ' ⚠'}<br><small>${esc(a.why)}</small></div>`;
+  }
+  async function autoShip() {
+    const todo = ORDERS.filter(o => AUTO_STATUS.includes(Number(o.statusId)) && o._auto && !MANUAL[o.id]).filter(o => { const t = autoTarget(o._auto); return t && String(t) !== String(o._shipId); });
+    if (!todo.length) { autoSummary(); return; }
+    let ok = 0;
+    for (const o of todo) { stat(`🤖 Versandart ${ok + 1}/${todo.length} …`); if (await setShip(o.id, autoTarget(o._auto), null, true)) { o._autoSet = true; ok++; } }
+    render(); autoSummary(ok);
+  }
+  function autoSummary(changed) {
+    const os = ORDERS.filter(o => AUTO_STATUS.includes(Number(o.statusId)) && o._auto), c = k => os.filter(o => o._auto.k === k).length;
+    stat(`🤖 Versand-Automatik: ${c('KP')} Kleinpaket · ${c('PAK')} Paket · ${c('WPI')} Warenpost Int.${SHIP_WPI() ? '' : ' (Profil fehlt → bleibt Paket)'}${changed ? ` · ${changed} umgestellt` : ' · alles passt'}`);
   }
 
   function deriveAddr(o) {
@@ -333,7 +391,7 @@
                   <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}<div style="font-weight:600">${esc(o._name)}</div><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}${noteHtml(o)}</td>
                   <td class="r">${eur(o._sum)}</td>
                   <td class="nw">${esc(o._ref)}${o._invoice ? '<div class="red">Rechnung</div>' : ''}</td>
-                  <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select></td>
+                  <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select>${autoHtml(o)}</td>
                   <td class="nw">${/amazon|otto/i.test(o._ref) ? '<span class="nodoc" title="Rechnung erstellt der Marktplatz">–</span>' : '<button class="doc" data-doc="invoice" title="Rechnung öffnen/erstellen">R</button>'}<button class="doc" data-doc="delivery_note" title="Lieferschein öffnen/erstellen">L</button></td>
                   <td>${o._items.map(itemLine).join('')}</td></tr>`).join('');
             }).join('') + '</tbody></table>';
@@ -541,8 +599,9 @@
       } catch (e) { msg.textContent = '✖ ' + e.message; msg.style.color = '#c00000'; }
     };
   }
-  async function setShip(id, profile, sel) {
+  async function setShip(id, profile, sel, auto) {
     const o = ORDERS.find(x => x.id == id); if (!o || !profile) return false;
+    if (!auto) { MANUAL[id] = Date.now(); saveManual(); o._autoSet = false; }
     if (sel) sel.className = 'shp saving';
     try {
       await api('/rest/orders/' + id, { method: 'PUT', body: JSON.stringify({ properties: [{ typeId: 2, value: String(profile) }] }) });
@@ -614,7 +673,8 @@
   };
   $('#ko-none').onclick = () => { SEL.clear(); render(); };
   // Neu laden = Zwischenspeicher (Versand-/Zahlungsarten, Artikelgruppen, Notizen) leeren und alles frisch holen
-  $('#ko-reload').onclick = () => { if (BUSY) return stat('⏳ Erst warten, bis das Verschieben fertig ist.'); ['koMeta', 'koVG2', 'koNotes'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} }); location.reload(); };
+  $('#ko-auto').onclick = async () => { if (BUSY) return; (SEL.size ? [...SEL] : []).forEach(id => delete MANUAL[id]); saveManual(); ORDERS.forEach(o => o._auto = decideShip(o)); await autoShip(); render(); };
+  $('#ko-reload').onclick = () => { if (BUSY) return stat('⏳ Erst warten, bis das Verschieben fertig ist.'); ['koMeta', 'koVG2', 'koVG3', 'koNotes'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} }); location.reload(); };
   let tmr; $('#ko-q').oninput = () => { clearTimeout(tmr); tmr = setTimeout(render, 250); };
   load().catch(e => info('Fehler beim Laden: ' + e.message));
 })();
