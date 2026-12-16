@@ -56,6 +56,7 @@
 #ks a.oid{font-weight:700;color:#1d2a33;text-decoration:none;border-bottom:1px dotted #2e7d9a}#ks a.oid:hover{color:#2e7d9a}
 #ks button.doc{padding:4px 10px;margin-right:4px;background:#2e7d9a;font-weight:800}
 #ks button.doc[data-doc=delivery_note]{background:#24475a}
+#ks a.trk{font-size:12px;color:#2e7d9a;text-decoration:none;white-space:nowrap}#ks a.trk:hover{text-decoration:underline}
 #ks button.doc.mail{background:#d68a00}
 #ks .mbox{background:#fff;border-radius:8px;width:min(900px,96vw);max-height:94vh;display:flex;flex-direction:column;padding:14px 18px;gap:8px}
 #ks .mbox label{font-size:12px;color:#555;font-weight:600}#ks .mbox input,#ks .mbox select{width:100%;padding:6px 8px;border:1px solid #b9c4ca;border-radius:4px;font:inherit}
@@ -114,7 +115,7 @@
   $('#s-time').addEventListener('change', () => { const c = $('#s-time').value === 'c'; $('#s-cust').style.display = $('#s-cust2').style.display = c ? '' : 'none'; if (c && !$('#s-from').value) { const n = new Date(), a = new Date(n.getFullYear(), n.getMonth() - 1, 1), b = new Date(n.getFullYear(), n.getMonth(), 0); $('#s-from').value = isoDay(a); $('#s-to').value = isoDay(b); } });
 
   /* ---------- Suche ---------- */
-  const W = 'with[]=addresses&with[]=amounts';
+  const W = 'with[]=addresses&with[]=amounts&with[]=shippingPackages';
   // Zeitraum-Liste parallel laden und 5 Minuten merken → Filter wechseln geht dann sofort
   const CACHE = {};
   async function ordersPaged(q, max, info) {
@@ -188,10 +189,13 @@
     $('#s-batch').style.display = inv.length ? '' : 'none'; $('#s-batch').textContent = `🖨 ${inv.length} Rechnung${inv.length === 1 ? '' : 'en'} als eine PDF`;
     if (!list.length) { $('#s-res').innerHTML = '<div class="empty">Nichts gefunden. Zeitraum auf „Alle“ stellen oder anders suchen.</div>'; return; }
     const shown = list.slice(0, 500);
-    $('#s-res').innerHTML = `<table><thead><tr><th>Auftrag</th><th>Datum</th><th>Kanal</th><th>Kunde</th><th>Bestell-Nr.</th><th>Zahlungsart</th><th>Status</th><th class="r">Betrag</th><th>Dokumente</th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table>${list.length > 500 ? '<div class="info">… nur die ersten 500 angezeigt – bitte eingrenzen.</div>' : ''}`;
+    $('#s-res').innerHTML = `<table><thead><tr><th>Auftrag</th><th>Datum</th><th>Kanal</th><th>Kunde</th><th>Bestell-Nr.</th><th>Sendung</th><th>Zahlungsart</th><th>Status</th><th class="r">Betrag</th><th>Dokumente</th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table>${list.length > 500 ? '<div class="info">… nur die ersten 500 angezeigt – bitte eingrenzen.</div>' : ''}`;
     $('#s-res').querySelectorAll('button.doc[data-doc]').forEach(b => b.onclick = () => openDoc(Number(b.closest('tr').dataset.id), b.dataset.doc, b));
     $('#s-res').querySelectorAll('button.doc.mail').forEach(b => b.onclick = () => mailDlg(Number(b.closest('tr').dataset.id)));
   }
+  // Sendungsnummer(n) → DHL-Sendungsverfolgung im neuen Fenster
+  const trackUrl = n => 'https://www.dhl.de/de/privatkunden/pakete-empfangen/verfolgen.html?piececode=' + encodeURIComponent(n);
+  const trackHtml = o => [...new Set((o.shippingPackages || []).map(p => String(p.packageNumber || '').trim()).filter(Boolean))].map(n => `<a class="trk" href="${trackUrl(n)}" target="_blank" rel="noopener" title="Bei DHL verfolgen">📦 ${esc(n)}</a>`).join('<br>') || '<span class="sm">–</span>';
   function row(o) {
     const bid = ((o.addressRelations || []).find(r => r.typeId == 1) || {}).addressId;
     const rel = (o.addresses || []).find(x => x.id == bid) || (o.addresses || [])[0] || {};
@@ -207,6 +211,7 @@
       <td class="nw">${esc(ref)}</td>
       <td><b>${esc(comp || pers || '–')}</b>${comp && pers ? '<div class="sm">' + esc(pers) + '</div>' : ''}<div class="sm">${esc([rel.postalCode, dec(rel.town || '')].filter(Boolean).join(' '))}${mail ? ' · ' + esc(mail) : ''}</div></td>
       <td class="nw">${esc(prop(o, 7) || '')}</td>
+      <td class="nw">${trackHtml(o)}</td>
       <td class="nw">${esc(payName(Number(prop(o, 3))))}</td>
       <td>${esc(String(o.statusName || ST[o.statusId] || o.statusId))}</td>
       <td class="r">${eur(am.invoiceTotal ?? am.grossTotal, am.currency)}</td>
