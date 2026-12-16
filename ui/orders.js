@@ -212,6 +212,8 @@
   /* ---------- Versand-Automatik: Kleinpaket (Warenpost) / Paket / Warenpost International ----------
      DHL Kleinpaket: max. 35,3 × 25 × 8 cm, 1000 g, Haftung nur 20 €.  Warenpost Int.: 35,3 × 25 × 10 cm, 1000 g.
      Gewicht = Bruttogewicht der Varianten + 17 g Umschlag je Sendung.  FireMat-Tücher (außer Gold/Rollen) werden gefaltet. */
+  // Plenty: Profil „Warenpost“ = DE → Kleinpaket (62 01), EU → Warenpost International (66 01). Nicht-EU nur Paket.
+  const EU = new Set('AT BE BG CY CZ DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK'.split(' '));
   const ENVELOPE_G = 17, KP_MAX_G = 1000, KP_MAX_VALUE = 100, AUTO_STATUS = [4, 5, 5.1];
   const shipIdBy = re => (Object.entries(SHIP).find(([, n]) => re.test(n)) || [])[0] || null;
   const SHIP_KP = () => shipIdBy(/warenpost(?!.*int)|kleinpaket/i), SHIP_PAK = () => shipIdBy(/^paket/i) || shipIdBy(/paket/i), SHIP_WPI = () => shipIdBy(/warenpost.*int|international/i);
@@ -238,11 +240,11 @@
     if (/otto/i.test(o._ref)) return P('Otto (Retourenlabel)', { g: kg });
     if (g > KP_MAX_G) return P(`${(g / 1000).toFixed(2).replace('.', ',')} kg > 1 kg`, { g: kg });
     if (o._sum > KP_MAX_VALUE) return P(`Wert ${eur(o._sum)} > ${KP_MAX_VALUE} € (Kleinpaket haftet nur bis 20 €)`, { g: kg });
-    if (o._abroad) return stack <= 100 ? { k: 'WPI', why: 'Ausland, klein & leicht', g: kg } : P(`zu dick (${Math.round(stack / 10)} cm)`, { g: kg });
+    if (o._abroad) { const cc = CTRY[(o._dA || {}).countryId] || ''; if (!EU.has(cc)) return P(`Nicht-EU (${cc}) – Warenpost nur EU`, { g: kg }); return stack <= 100 ? { k: 'WPI', why: `EU (${cc}), klein & leicht`, g: kg } : P(`zu dick (${Math.round(stack / 10)} cm > 10 cm)`, { g: kg }); }
     return stack <= 80 ? { k: 'KP', why: 'klein & leicht', g: kg } : P(`zu dick (${Math.round(stack / 10)} cm > 8 cm)`, { g: kg });
   }
   const AUTO_LBL = { KP: 'Kleinpaket', PAK: 'Paket', WPI: 'Warenpost Int.' };
-  function autoTarget(a) { return a ? (a.k === 'KP' ? SHIP_KP() : a.k === 'WPI' ? SHIP_WPI() : SHIP_PAK()) : null; }
+  function autoTarget(a) { return a ? (a.k === 'KP' ? SHIP_KP() : a.k === 'WPI' ? (SHIP_WPI() || SHIP_KP()) : SHIP_PAK()) : null; }
   function autoHtml(o) {
     const a = o._auto; if (!a) return '';
     const t = autoTarget(a), gtxt = a.g ? ' · ' + a.g + ' g' : '';
@@ -260,7 +262,7 @@
   }
   function autoSummary(changed) {
     const os = ORDERS.filter(o => AUTO_STATUS.includes(Number(o.statusId)) && o._auto), c = k => os.filter(o => o._auto.k === k).length;
-    stat(`🤖 Versand-Automatik: ${c('KP')} Kleinpaket · ${c('PAK')} Paket · ${c('WPI')} Warenpost Int.${SHIP_WPI() ? '' : ' (Profil fehlt → bleibt Paket)'}${changed ? ` · ${changed} umgestellt` : ' · alles passt'}`);
+    stat(`🤖 Versand-Automatik: ${c('KP')} Kleinpaket · ${c('PAK')} Paket · ${c('WPI')} Warenpost Int.${changed ? ` · ${changed} umgestellt` : ' · alles passt'}`);
   }
 
   function deriveAddr(o) {
