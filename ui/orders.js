@@ -215,7 +215,7 @@
      Gewicht = Bruttogewicht der Varianten + 17 g Umschlag je Sendung.  FireMat-Tücher (außer Gold/Rollen) werden gefaltet. */
   // Plenty: Profil „Warenpost“ = DE → Kleinpaket (62 01), EU → Warenpost International (66 01). Nicht-EU nur Paket.
   const EU = new Set('AT BE BG CY CZ DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK'.split(' '));
-  const ENVELOPE_G = 17, KP_MAX_G = 1000, KP_MAX_VALUE = 100, AUTO_STATUS = [4, 5, 5.1];
+  const ENVELOPE_G = 17, KP_MAX_UNITS = 4, KP_MAX_G = 1000, KP_MAX_VALUE = 100, AUTO_STATUS = [4, 5, 5.1];
   const shipIdBy = re => (Object.entries(SHIP).find(([, n]) => re.test(n)) || [])[0] || null;
   const SHIP_KP = () => shipIdBy(/warenpost(?!.*int)|kleinpaket/i), SHIP_PAK = () => shipIdBy(/^paket/i) || shipIdBy(/paket/i), SHIP_WPI = () => shipIdBy(/warenpost.*int|international/i);
   let MANUAL = {}; try { MANUAL = JSON.parse(localStorage.koShipManual || '{}'); } catch (e) {}
@@ -224,6 +224,8 @@
     const its = (o.orderItems || []).filter(i => i.itemVariationId > 0 && [1, 2, 3].includes(i.typeId) && Number(i.quantity) > 0);
     if (!its.length) return null;
     const P = (why, extra) => ({ k: 'PAK', why, ...extra });
+    const units = its.reduce((n, i) => n + Number(i.quantity), 0);
+    if (units > KP_MAX_UNITS) return P(`${units} Stück > ${KP_MAX_UNITS} – sicherer als Paket`);
     let g = ENVELOPE_G, stack = 0;
     for (const i of its) {
       const d = VDIM[i.itemVariationId] || {}, q = Number(i.quantity), nm = dec(i.orderItemName).toLowerCase();
