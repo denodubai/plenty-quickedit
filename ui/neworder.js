@@ -483,25 +483,28 @@
       const p = POS[+tr.dataset.i];
       tr.querySelectorAll('input[data-f]').forEach(inp => inp.oninput = () => {
         const f = inp.dataset.f;
-        if (f === 'net') { p.price = Math.round(Math.max(0, num(inp.value)) * VAT * 100) / 100; tr.querySelector('[data-f=price]').value = fmt(p.price); }
+        if (f === 'net') { p.price = r4(Math.max(0, num(inp.value)) * VAT); tr.querySelector('[data-f=price]').value = fmt(p.price); }
         else { p[f] = f === 'name' ? inp.value : Math.max(0, num(inp.value)); if (f === 'price') tr.querySelector('[data-f=net]').value = fmt(p.price / VAT); }
         tr.querySelectorAll('[data-f=net],[data-f=price]').forEach(x => x.classList.toggle('bad', !(p.price > 0)));
         inp.classList.toggle('bad', (f === 'qty' && !(p.qty > 0)) || ((f === 'price' || f === 'net') && !(p.price > 0)));
         tr.querySelector('[data-sum]').textContent = eur(line(p)); total();
       });
       tr.querySelector('[data-del]').onclick = () => { POS.splice(+tr.dataset.i, 1); renderPos(); };
-      const lb = tr.querySelector('[data-lp]'); if (lb) lb.onclick = () => { const l = HIST[p.vid][0]; p.price = Math.round(l.net * VAT * 100) / 100; if (Math.abs(p.price - l.gross) < 0.02) p.price = Math.round(l.gross * 100) / 100; renderPos(); };
+      const lb = tr.querySelector('[data-lp]'); if (lb) lb.onclick = () => { const l = HIST[p.vid][0]; p.price = r4(l.net * VAT); if (Math.abs(p.price - l.gross) < 0.02) p.price = Math.round(l.gross * 100) / 100; renderPos(); };
     });
     total();
   }
-  const VAT = 1.19, fmt = n => (Math.round(n * 100) / 100).toFixed(2).replace('.', ',');
+  // Preise intern mit 4 Nachkommastellen: netto 22,60 → brutto 26,894 (nicht 26,89), sonst Rundungsfehler in der Netto-Summe
+  const VAT = 1.19, fmt = n => (Math.round(n * 100) / 100).toFixed(2).replace('.', ','), r4 = n => Math.round(n * 10000) / 10000;
+  let SHIPX = null; // Versandkosten brutto ungerundet (wenn netto eingegeben)
+  const shipGross = () => SHIPX != null && Math.abs(SHIPX - num($('#p-ship').value)) < 0.006 ? SHIPX : num($('#p-ship').value);
   const line = p => p.qty * p.price * (1 - (p.disc || 0) / 100);
   function total() {
-    const g = POS.reduce((s, p) => s + line(p), 0) + num($('#p-ship').value), n = g / VAT;
+    const g = POS.reduce((s, p) => s + line(p), 0) + shipGross(), n = g / VAT;
     $('#p-total').textContent = eur(g); $('#p-totaln').textContent = eur(n); $('#p-totalv').textContent = eur(g - n);
   }
-  $('#p-ship').oninput = () => { $('#p-shipn').value = fmt(num($('#p-ship').value) / VAT); total(); };
-  $('#p-shipn').oninput = () => { $('#p-ship').value = fmt(Math.round(num($('#p-shipn').value) * VAT * 100) / 100); total(); };
+  $('#p-ship').oninput = () => { SHIPX = null; $('#p-shipn').value = fmt(num($('#p-ship').value) / VAT); total(); };
+  $('#p-shipn').oninput = () => { SHIPX = r4(num($('#p-shipn').value) * VAT); $('#p-ship').value = fmt(SHIPX); total(); };
   renderPos(); gate();
 
   /* ---------- Busy ---------- */
@@ -601,8 +604,8 @@
       const shipProfile = $('#f-ship').value;
       const props = [{ typeId: 3, value: String($('#f-pay').value) }, { typeId: 2, value: String(shipProfile) }, { typeId: 6, value: 'de' }, { typeId: 1, value: String(WAREHOUSE) }];
       if ($('#f-ref').value.trim()) props.push({ typeId: 7, value: $('#f-ref').value.trim() });
-      const items = POS.map(p => ({ typeId: 1, referrerId: 0, itemVariationId: p.vid, quantity: p.qty, orderItemName: p.name, countryVatId: VAT_COUNTRY, vatField: 0, shippingProfileId: Number(shipProfile), properties: [{ typeId: 1, value: String(WAREHOUSE) }], amounts: [{ isSystemCurrency: true, currency: 'EUR', exchangeRate: 1, priceOriginalGross: +p.price.toFixed(2), discount: +(p.disc || 0), isPercentage: true }] }));
-      items.push({ typeId: 6, referrerId: 0, itemVariationId: 0, quantity: 1, orderItemName: 'Versandkosten', countryVatId: VAT_COUNTRY, vatField: 0, amounts: [{ isSystemCurrency: true, currency: 'EUR', exchangeRate: 1, priceOriginalGross: +num($('#p-ship').value).toFixed(2) }] });
+      const items = POS.map(p => ({ typeId: 1, referrerId: 0, itemVariationId: p.vid, quantity: p.qty, orderItemName: p.name, countryVatId: VAT_COUNTRY, vatField: 0, shippingProfileId: Number(shipProfile), properties: [{ typeId: 1, value: String(WAREHOUSE) }], amounts: [{ isSystemCurrency: true, currency: 'EUR', exchangeRate: 1, priceOriginalGross: r4(p.price), discount: +(p.disc || 0), isPercentage: true }] }));
+      items.push({ typeId: 6, referrerId: 0, itemVariationId: 0, quantity: 1, orderItemName: 'Versandkosten', countryVatId: VAT_COUNTRY, vatField: 0, amounts: [{ isSystemCurrency: true, currency: 'EUR', exchangeRate: 1, priceOriginalGross: r4(shipGross()) }] });
       const order = await api('/rest/orders', { method: 'POST', body: JSON.stringify({
         typeId: Number($('#f-type').value), plentyId: PLENTY_ID, referrerId: 0, statusId: Number($('#f-status').value),
         properties: props,
@@ -768,11 +771,11 @@
       const shipProfile = $('#f-ship').value;
       const props = [{ typeId: 3, value: String($('#f-pay').value) }, { typeId: 2, value: String(shipProfile) }];
       if ($('#f-ref').value.trim()) props.push({ typeId: 7, value: $('#f-ref').value.trim() });
-      const amt = p => ({ priceOriginalGross: +p.price.toFixed(2), discount: +(p.disc || 0), isPercentage: true });
+      const amt = p => ({ priceOriginalGross: r4(p.price), discount: +(p.disc || 0), isPercentage: true });
       const items = POS.map(p => p.oid
         ? { id: p.oid, quantity: p.qty, orderItemName: p.name, amounts: [Object.assign({ id: p.aid }, amt(p))] }
         : { typeId: 1, referrerId: 0, itemVariationId: p.vid, quantity: p.qty, orderItemName: p.name, countryVatId: VAT_COUNTRY, vatField: 0, shippingProfileId: Number(shipProfile), properties: [{ typeId: 1, value: String(WAREHOUSE) }], amounts: [Object.assign({ isSystemCurrency: true, currency: 'EUR', exchangeRate: 1 }, amt(p))] });
-      const sc = +num($('#p-ship').value).toFixed(2);
+      const sc = r4(shipGross());
       if (ORDER.ship) items.push({ id: ORDER.ship.id, quantity: 1, amounts: [{ id: ORDER.ship.aid, priceOriginalGross: sc }] });
       else items.push({ typeId: 6, referrerId: 0, itemVariationId: 0, quantity: 1, orderItemName: 'Versandkosten', countryVatId: VAT_COUNTRY, vatField: 0, amounts: [{ isSystemCurrency: true, currency: 'EUR', exchangeRate: 1, priceOriginalGross: sc }] });
       await api('/rest/orders/' + ORDER.id, { method: 'PUT', body: JSON.stringify({ statusId: Number($('#f-status').value), properties: props, addressRelations: [{ typeId: 1, addressId: cust.billId }, { typeId: 2, addressId: cust.shipId || cust.billId }], orderItems: items }) });
@@ -1114,7 +1117,7 @@
       // Artikel
       if (r.items.length) {
         for (const it of r.items) {
-          const v = it.v, gross = it.price > 0 ? Math.round((r.net ? it.price * VAT : it.price) * 100) / 100 : priceOf(v);
+          const v = it.v, gross = it.price > 0 ? r4(r.net ? it.price * VAT : it.price) : priceOf(v);
           POS.push({ vid: v.id, itemId: v.itemId, number: v.number, name: v._name || v.number, qty: it.qty || 1, price: gross, disc: it.disc || 0, pdf: it.sure ? 'ok' : 'unsicher' });
         }
         renderPos(); gate();
