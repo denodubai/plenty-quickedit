@@ -115,6 +115,7 @@
 #ko .it.ab{color:#b05a00;font-weight:600}
 #ko select.shp{padding:3px 4px;border:1px solid #b9c4ca;border-radius:4px;font:inherit;background:#fff}
 #ko select.shp.wp{background:#fff3c4;border-color:#d6b43a}
+#ko .po{font-size:11px;background:#e8f5ee;color:#1f7a45;border-radius:3px;padding:1px 5px;display:inline-block;margin-bottom:2px}
 #ko .auto{font-size:11px;margin-top:3px;padding:2px 5px;border-radius:3px;line-height:1.3;white-space:normal;max-width:190px}#ko .auto small{color:#555}
 #ko .auto.kp{background:#fff3c4}#ko .auto.pak{background:#e6eef2}#ko .auto.wpi{background:#e8e1ff}#ko .auto.man{background:#eee;color:#555}#ko .auto.todo{outline:1px solid #d68a00}#ko .auto b{color:#1f7a45}
 #ko select.shp.saving{background:#fff6c7}#ko select.shp.ok{background:#d9f5df}#ko select.shp.err{background:#ffd6d6}
@@ -205,7 +206,7 @@
     });
     ORDERS.forEach(o => o._auto = decideShip(o));
     buildChips(); buildShipBtns(); render(); count();
-    loadNotes(); autoShip();
+    loadNotes(); stripPO().then(autoShip);
     info(`${ORDERS.length} Aufträge · Stand ${new Date().toLocaleTimeString().slice(0, 5)}`);
   }
 
@@ -263,6 +264,36 @@
   function autoSummary(changed) {
     const os = ORDERS.filter(o => AUTO_STATUS.includes(Number(o.statusId)) && o._auto), c = k => os.filter(o => o._auto.k === k).length;
     stat(`🤖 Versand-Automatik: ${c('KP')} Kleinpaket · ${c('PAK')} Paket · ${c('WPI')} Warenpost Int.${changed ? ` · ${changed} umgestellt` : ' · alles passt'}`);
+  }
+
+  /* ---------- Amazon B2B: PO-Nummer aus der Lieferadresse entfernen ----------
+     Amazon schreibt die Bestellnummer des Kunden (z. B. „PO880V1707“, „PO 202624283“) in Adresszusatz/Namenszusatz.
+     Auf die Rechnung setzt Amazon sie selbst – auf dem Paketlabel stört sie. Nur Lieferadresse, nur Amazon, nur vor dem Versand. */
+  const PO_RE = /(^|[\s,;\/(])PO\s?[-#:.]?\s?\d[0-9A-Z\-\/]{3,}(?=$|[\s,;\/)])/gi;
+  const PO_FIELDS = ['name4', 'address3', 'address4', 'name2', 'name3', 'name1'];
+  const ADR_KEYS = ['name1', 'name2', 'name3', 'name4', 'address1', 'address2', 'address3', 'address4', 'postalCode', 'town', 'countryId'];
+  function poFind(o) {
+    if (!/amazon/i.test(o._ref) || !AUTO_STATUS.includes(Number(o.statusId))) return null;
+    const a = o._dA; if (!a || !a.id) return null;
+    const ch = {}, found = [];
+    PO_FIELDS.forEach(k => { const v = String(a[k] || ''); if (!v) return; const m = v.match(PO_RE); if (!m) return; const nv = v.replace(PO_RE, '$1').replace(/\s{2,}/g, ' ').replace(/^[\s,;\/\-()]+|[\s,;\/\-(]+$/g, '').trim(); if (k === 'name1' && !nv) return; ch[k] = nv; found.push(...m.map(x => x.trim().replace(/^[,;\/(]\s*/, ''))); });
+    return found.length ? { ch, found } : null;
+  }
+  async function stripPO() {
+    const todo = ORDERS.map(o => [o, poFind(o)]).filter(x => x[1]);
+    let ok = 0;
+    for (const [o, f] of todo) {
+      const a = o._dA, body = {};
+      ADR_KEYS.forEach(k => body[k] = k === 'countryId' ? a[k] : (a[k] ?? ''));
+      Object.assign(body, f.ch);
+      try {
+        await api('/rest/accounts/addresses/' + a.id, { method: 'PUT', body: JSON.stringify(body) });
+        (o.addresses || []).filter(x => x.id === a.id).forEach(x => Object.assign(x, f.ch));
+        deriveAddr(o); o._err = addrIssues(o); o._po = f.found.join(', '); ok++;
+      } catch (e) { o._po = '✖ ' + e.message; }
+    }
+    if (todo.length) { render(); stat(`✂ Amazon B2B: PO-Nummer bei ${ok}/${todo.length} Lieferadressen entfernt`); }
+    return ok;
   }
 
   function deriveAddr(o) {
@@ -390,7 +421,7 @@
                 list.map(o => `<tr class="o${SEL.has(o.id) ? ' sel' : ''}${o._err.e.length ? ' bad' : ''}" data-id="${o.id}"><td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>
                   <td class="nw"><a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener" title="Auftrag in Plenty öffnen">${o.id}</a></td>
                   <td class="nw">${extCell(o)}</td>
-                  <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}<div style="font-weight:600">${esc(o._name)}</div><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}${noteHtml(o)}</td>
+                  <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}${o._po ? `<div class="po" title="PO-Nummer stand in der Lieferadresse – Amazon druckt sie auf die Rechnung">✂ PO entfernt: ${esc(o._po)}</div>` : ''}<div style="font-weight:600">${esc(o._name)}</div><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}${noteHtml(o)}</td>
                   <td class="r">${eur(o._sum)}</td>
                   <td class="nw">${esc(o._ref)}${o._invoice ? '<div class="red">Rechnung</div>' : ''}</td>
                   <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select>${autoHtml(o)}</td>
