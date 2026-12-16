@@ -65,6 +65,8 @@
 #kn #pdf-drop{border:2px dashed #5b8fa8;background:#eef6fa;color:#173f52;border-radius:8px;padding:12px 16px;margin-bottom:10px;cursor:pointer;font-size:14px}#kn #pdf-drop.over{background:#d6ecf5;border-color:#173f52}
 #kn .pdfres{background:#fffbe6;border:1px solid #e6cf73;border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:13px;line-height:1.5}#kn .pdfres.err{background:#ffe9e9;border-color:#e3a0a0}
 #kn tr.pdfuns td{background:#fff3e0}
+#kn .offers{margin-top:8px;background:#f1ecfb;border:1px solid #c9b8ef;border-radius:6px;padding:6px 10px;font-size:13px}#kn .offers .off{display:flex;gap:10px;align-items:center;margin-top:4px}#kn .offers .off a{font-size:12px}#kn .offers button{padding:3px 10px;font-size:12px;background:#5b3fa8;margin-left:auto}
+#kn .offban{background:#f1ecfb;border-left:4px solid #5b3fa8;padding:6px 10px;margin:6px 0 4px;font-size:13px;border-radius:4px}
 #kn .lp{font-size:11.5px;color:#5b3fa8;margin-top:3px}#kn .lp b{color:#3d2a7a}#kn .lp button{padding:1px 7px;font-size:11px;margin-left:6px;background:#5b3fa8}#kn .lp .old{color:#888}
 #kn .sel{background:#e8f5ee;border:1px solid #9fd3b6;border-radius:6px;padding:8px 10px;margin-top:8px}
 #kn table{border-collapse:collapse;width:100%}
@@ -281,7 +283,7 @@
       <div class="row" id="e-terms" style="margin-top:6px"><div class="s"><label>Zahlungsziel (Tage)</label><input id="e-ziel" value="${CUST.ziel || ''}" placeholder="z. B. 14"${CUST.ziel ? '' : ' class="bad"'}></div><div class="s"><label>Valuta (Tage)</label><input id="e-valuta" value="${CUST.valuta || ''}" placeholder="z. B. 14"${CUST.valuta ? '' : ' class="bad"'}></div><div style="align-self:end" class="muted">${acc ? 'gespeichert bei Firma „' + esc(acc.companyName) + '“' : 'gespeichert beim Kontakt'}${CUST.ziel ? '' : ' · <b style="color:#c00000">noch nicht hinterlegt</b>'}</div></div></div>`;
     root.querySelectorAll('#e-ziel,#e-valuta').forEach(i => i.oninput = () => i.classList.toggle('bad', !(num(i.value) > 0)));
     if (ZUG) { const er = document.createElement('div'); er.id = 'e-erech'; $('#k-sel .sel').appendChild(er); renderErech(); }
-    $('#k-clear').onclick = e => { e.preventDefault(); CUST = null; $('#a-shipsel').style.display = 'none'; HIST = {}; HIST_FOR = null; renderPos(); $('#k-sel').innerHTML = ''; $('#a-form').style.display = 'none'; $('#a-hint').style.display = ''; $('#k-q').focus(); gate(); };
+    $('#k-clear').onclick = e => { e.preventDefault(); OFFERS = []; OFFER_SRC = null; offerBanner(); CUST = null; $('#a-shipsel').style.display = 'none'; HIST = {}; HIST_FOR = null; renderPos(); $('#k-sel').innerHTML = ''; $('#a-form').style.display = 'none'; $('#a-hint').style.display = ''; $('#k-q').focus(); gate(); };
     gate(); payTerms(); loadHist(CUST);
     $('#a-hint').style.display = 'none'; $('#a-form').style.display = '';
     addrForm($('#a-bill'), b);
@@ -363,16 +365,18 @@
 
   /* ---------- Positionen ---------- */
   // Letzte Preise je Artikel für den gewählten Kunden (aus seinen alten Aufträgen/Angeboten)
-  let HIST = {}, HIST_FOR = null;
+  let HIST = {}, HIST_FOR = null, OFFERS = [], OFFER_SRC = null;
   async function loadHist(c) {
     HIST = {}; HIST_FOR = c ? c.contactId : null; if (!c) return renderPos();
     try {
       const L = [];
       for (let pg = 1; pg <= 4; pg++) {
-        const j = await api(`/rest/orders?contactId=${c.contactId}&itemsPerPage=100&page=${pg}&sortBy=id&sortOrder=desc`);
+        const j = await api(`/rest/orders?contactId=${c.contactId}&itemsPerPage=100&page=${pg}&sortBy=id&sortOrder=desc&with[]=orderReferences&with[]=comments`);
         L.push(...(j.entries || [])); if (j.isLastPage !== false || !(j.entries || []).length) break;
       }
       if (HIST_FOR !== c.contactId) return;
+      const kids = new Set(L.flatMap(o => (o.orderReferences || []).filter(r => r.referenceType === 'parent').map(r => Number(r.referenceOrderId))));
+      OFFERS = L.filter(o => o.typeId === 7 && !kids.has(o.id)).slice(0, 8); renderOffers();
       L.filter(o => [1, 7].includes(o.typeId)).forEach(o => {
         const dt = ((o.dates || []).find(d => d.typeId == 2) || {}).date || o.createdAt || '';
         (o.orderItems || []).filter(i => i.itemVariationId > 0 && [1, 2, 3].includes(i.typeId)).forEach(i => {
@@ -386,6 +390,42 @@
       Object.values(HIST).forEach(a => a.sort((x, y) => y.oid - x.oid));
     } catch (e) { HIST = {}; }
     renderPos();
+  }
+  // Offene Angebote des Kunden (Angebot ohne daraus erstellten Auftrag) → mit einem Klick als Auftrag übernehmen
+  function renderOffers() {
+    const sel = $('#k-sel .sel'); if (!sel) return;
+    let box = $('#e-offers'); if (!box) { box = document.createElement('div'); box.id = 'e-offers'; sel.appendChild(box); }
+    if (!OFFERS.length) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="offers"><b>📄 ${OFFERS.length === 1 ? '1 offenes Angebot' : OFFERS.length + ' offene Angebote'}</b>` + OFFERS.map(o => {
+      const am = (o.amounts || []).find(a => a.isSystemCurrency) || (o.amounts || [])[0] || {};
+      const dt = (((o.dates || []).find(d => d.typeId == 2) || {}).date || o.createdAt || '').slice(0, 10);
+      const n = (o.orderItems || []).filter(i => i.itemVariationId > 0).length;
+      return `<div class="off"><span>Angebot <b>${o.id}</b> vom ${dDE(dt)} · ${n} Pos. · ${eur(am.invoiceTotal ?? am.grossTotal ?? 0)}</span><a href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener">ansehen</a><button data-off="${o.id}">→ als Auftrag übernehmen</button></div>`;
+    }).join('') + '</div>';
+    box.querySelectorAll('[data-off]').forEach(b => b.onclick = () => applyOffer(OFFERS.find(o => o.id == b.dataset.off)));
+  }
+  async function applyOffer(o) {
+    if (!o) return;
+    if (POS.length && !confirm('Die Artikel unten werden durch die Positionen aus Angebot ' + o.id + ' ersetzt. Weiter?')) return;
+    const its = (o.orderItems || []).filter(i => i.itemVariationId > 0 && [1, 2, 3].includes(i.typeId));
+    let nums = {}; try { const j = await api('/rest/items/variations?itemsPerPage=100&id=' + its.map(i => i.itemVariationId).join(',')); (j.entries || []).forEach(v => nums[v.id] = v); } catch (e) {}
+    POS = its.map(i => { const a = (i.amounts || []).find(x => x.isSystemCurrency) || i.amounts[0] || {}; const v = nums[i.itemVariationId] || {}; return { vid: i.itemVariationId, itemId: v.itemId, number: v.number || String(i.itemVariationId), name: String(i.orderItemName || '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'"), qty: Number(i.quantity) || 1, price: Number(a.priceOriginalGross) || 0, disc: a.isPercentage ? Number(a.discount) || 0 : 0 }; });
+    const sh = (o.orderItems || []).find(i => i.typeId === 6); $('#p-ship').value = fmt(sh ? Number(((sh.amounts || [])[0] || {}).priceOriginalGross) || 0 : 0); $('#p-ship').oninput();
+    const prop = t => ((o.properties || []).find(p => p.typeId == t) || {}).value;
+    if (prop(3) && [...$('#f-pay').options].some(x => x.value == prop(3))) $('#f-pay').value = prop(3);
+    if (prop(2) && [...$('#f-ship').options].some(x => x.value == prop(2))) $('#f-ship').value = prop(2);
+    $('#f-ref').value = prop(7) || $('#f-ref').value;
+    const dt = (o.comments || []).map(c => String(c.text || '')).find(t => t.startsWith(DOCTAG)); if (dt) $('#f-doctext').value = dt.slice(DOCTAG.length);
+    const shipRel = ((o.addressRelations || []).find(r => r.typeId == 2) || {}).addressId, dd = $('#a-shipdd');
+    if (shipRel && dd && CUST) { if (shipRel === CUST.billId) dd.value = 'same'; else if ([...dd.options].some(x => x.value == shipRel)) dd.value = String(shipRel); dd.onchange && dd.onchange(); }
+    $('#f-type').value = '1'; fillStatus();
+    OFFER_SRC = o.id; renderPos(); gate(); offerBanner();
+    $('#c-pos').scrollIntoView({ behavior: 'smooth' });
+  }
+  function offerBanner() {
+    let b = $('#p-offer'); if (!b) { b = document.createElement('div'); b.id = 'p-offer'; $('#c-pos h2').after(b); }
+    b.innerHTML = OFFER_SRC ? `<div class="offban">📄 Auftrag aus <b>Angebot ${OFFER_SRC}</b> – Mengen und Preise können noch angepasst werden. Beim Erstellen wird der Auftrag mit dem Angebot verknüpft (wie „Auftrag aus Angebot“ in Plenty). <a href="#" data-unoff>Verknüpfung lösen</a></div>` : '';
+    const u = b.querySelector('[data-unoff]'); if (u) u.onclick = e => { e.preventDefault(); OFFER_SRC = null; offerBanner(); };
   }
   const dDE = d => d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(2, 4) : '';
   function lastPriceHtml(p) {
@@ -556,8 +596,10 @@
         properties: props,
         addressRelations: [{ typeId: 1, addressId: cust.billId }, { typeId: 2, addressId: cust.shipId || cust.billId }],
         relations: [{ referenceType: 'contact', referenceId: cust.contactId, relation: 'receiver' }],
+        ...(OFFER_SRC && !isOffer ? { orderReferences: [{ referenceOrderId: OFFER_SRC, referenceType: 'parent' }] } : {}),
         orderItems: items,
       }) });
+      if (OFFER_SRC && !isOffer) { OFFERS = OFFERS.filter(x => x.id !== OFFER_SRC); OFFER_SRC = null; offerBanner(); }
       // Zahlungsziel direkt am Auftrag (für Dokumente/E-Mail)
       const pz = MODE === 'new' ? Math.round(num($('#n-ziel').value)) : cust.ziel, pvd = MODE === 'new' ? Math.round(num($('#n-valuta').value)) : cust.valuta;
       if (!isPre() && (pz > 0 || pvd > 0)) { try { await api('/rest/orders/' + order.id, { method: 'PUT', body: JSON.stringify({ paymentTerms: { paymentAllowedDays: pz || 0, valutaDays: pvd || 0, earlyPaymentDiscount: 0, earlyPaymentDiscountDays: 0 } }) }); } catch (e) {} }
@@ -1017,7 +1059,7 @@
 
   function reset() {
     ORDER = null; EDIT = false; fillStatus(); payTerms(); applyState();
-    CUST = null; HIST = {}; HIST_FOR = null; POS = []; renderPos(); $('#pdf-res').style.display = 'none';
+    CUST = null; HIST = {}; HIST_FOR = null; OFFERS = []; OFFER_SRC = null; offerBanner(); POS = []; renderPos(); $('#pdf-res').style.display = 'none';
     ['#k-q', '#n-firma', '#n-vat', '#n-vn', '#n-nn', '#n-mail', '#n-tel', '#f-ref', '#f-note', '#f-doctext'].forEach(s => $(s).value = ''); $('#n-ziel').value = '14'; $('#n-valuta').value = '14'; $('#n-class').value = String(B2B); syncErech();
     $('#p-ship').value = '0'; $('#p-shipn').value = '0,00'; $('#k-sel').innerHTML = ''; $('#k-hits').style.display = 'none';
     $('#a-form').style.display = MODE === 'new' ? '' : 'none'; $('#a-hint').style.display = MODE === 'new' ? 'none' : '';
