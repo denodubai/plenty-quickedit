@@ -62,6 +62,9 @@
 #kn .hits{border:1px solid #d5dde1;border-radius:5px;max-height:220px;overflow:auto;margin-top:4px}
 #kn .hit{padding:6px 9px;border-bottom:1px solid #eef2f4;cursor:pointer}
 #kn .hit:hover{background:#eef6fa}#kn .hit small{color:#6a7f89}
+#kn #pdf-drop{border:2px dashed #5b8fa8;background:#eef6fa;color:#173f52;border-radius:8px;padding:12px 16px;margin-bottom:10px;cursor:pointer;font-size:14px}#kn #pdf-drop.over{background:#d6ecf5;border-color:#173f52}
+#kn .pdfres{background:#fffbe6;border:1px solid #e6cf73;border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:13px;line-height:1.5}#kn .pdfres.err{background:#ffe9e9;border-color:#e3a0a0}
+#kn tr.pdfuns td{background:#fff3e0}
 #kn .lp{font-size:11.5px;color:#5b3fa8;margin-top:3px}#kn .lp b{color:#3d2a7a}#kn .lp button{padding:1px 7px;font-size:11px;margin-left:6px;background:#5b3fa8}#kn .lp .old{color:#888}
 #kn .sel{background:#e8f5ee;border:1px solid #9fd3b6;border-radius:6px;padding:8px 10px;margin-top:8px}
 #kn table{border-collapse:collapse;width:100%}
@@ -103,7 +106,7 @@
 </style>
 <div id="kn">
  <nav class="top"><a href="index.html?tab=p">Preise</a><a href="index.html?tab=c">Eigenschaften</a><a href="index.html?tab=o">Offene Aufträge</a><a href="index.html?tab=s">Auftragssuche</a><a class="on" href="index.html?tab=n">Neuer Auftrag</a><a href="index.html?tab=l">Lagerbestand</a></nav>
- <div class="wrap"><div class="grid">
+ <div class="wrap"><div id="pdf-drop" title="PDF-Bestellung hierher ziehen oder klicken">📄 <b>Bestellung als PDF einlesen</b> – PDF hierher ziehen oder klicken · Kunde, Lieferadresse, Artikel und Bestellnummer werden ausgefüllt<input type="file" id="pdf-file" accept="application/pdf,.pdf" style="display:none"></div><div id="pdf-res" style="display:none"></div><div class="grid">
 
   <div class="card" id="c-kunde">
    <h2><span class="n">1</span>Kunde</h2>
@@ -423,7 +426,7 @@
     renderPos(); gate();
   }
   function renderPos() {
-    $('#p-body').innerHTML = POS.map((p, i) => `<tr data-i="${i}"><td><b>${esc(p.number)}</b></td><td><input data-f="name" value="${esc(p.name)}">${lastPriceHtml(p)}</td><td class="r"><input data-f="qty" value="${p.qty}" style="text-align:right"></td><td class="r"><input data-f="net" value="${fmt(p.price / VAT)}" style="text-align:right"></td><td class="r"><input data-f="price" value="${fmt(p.price)}" style="text-align:right"></td><td class="r"><input data-f="disc" value="${String(p.disc).replace('.', ',')}" style="text-align:right"></td><td class="r" data-sum>${eur(line(p))}</td><td><button class="sec" data-del title="Entfernen" style="padding:3px 8px">✕</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">Noch keine Artikel – oben suchen und anklicken.</td></tr>';
+    $('#p-body').innerHTML = POS.map((p, i) => `<tr data-i="${i}"${p.pdf === 'unsicher' ? ' class="pdfuns" title="Aus PDF unsicher zugeordnet – bitte prüfen"' : ''}><td><b>${esc(p.number)}</b></td><td><input data-f="name" value="${esc(p.name)}">${lastPriceHtml(p)}</td><td class="r"><input data-f="qty" value="${p.qty}" style="text-align:right"></td><td class="r"><input data-f="net" value="${fmt(p.price / VAT)}" style="text-align:right"></td><td class="r"><input data-f="price" value="${fmt(p.price)}" style="text-align:right"></td><td class="r"><input data-f="disc" value="${String(p.disc).replace('.', ',')}" style="text-align:right"></td><td class="r" data-sum>${eur(line(p))}</td><td><button class="sec" data-del title="Entfernen" style="padding:3px 8px">✕</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">Noch keine Artikel – oben suchen und anklicken.</td></tr>';
     $('#p-body').querySelectorAll('tr[data-i]').forEach(tr => {
       const p = POS[+tr.dataset.i];
       tr.querySelectorAll('input[data-f]').forEach(inp => inp.oninput = () => {
@@ -825,9 +828,196 @@
     };
     box.querySelector('#d-new').onclick = () => reset();
   }
+  /* ---------- Auftrag aus PDF einlesen (Bestellung des Kunden) ----------
+     Liest den Text der PDF (pdf.js, lokal im Plugin), sucht Kunde (E-Mail / USt-ID / Firma), Lieferadresse,
+     Bestellnummer und Artikel (Artikelnummer, EAN oder Name) und füllt die Maske. Nichts wird gespeichert –
+     erst „Auftrag erstellen“ legt an. Gescannte PDFs (nur Bild) haben keinen Text → abtippen. */
+  let PDFJS = null, CATALOG = null;
+  const loadPdfJs = async () => {
+    if (PDFJS) return PDFJS;
+    PDFJS = await import(new URL('pdfjs.min.js', location.href).href);
+    PDFJS.GlobalWorkerOptions.workerSrc = new URL('pdfjs.worker.min.js', location.href).href;
+    return PDFJS;
+  };
+  async function pdfLines(buf) {
+    const lib = await loadPdfJs();
+    const doc = await lib.getDocument({ data: buf }).promise;
+    const out = [];
+    for (let p = 1; p <= doc.numPages; p++) {
+      const tc = await (await doc.getPage(p)).getTextContent();
+      const its = tc.items.filter(i => i.str && i.str.trim()).map(i => ({ x: i.transform[4], y: i.transform[5], w: i.width || 0, t: i.str }));
+      its.sort((a, b) => b.y - a.y || a.x - b.x);
+      const rows = [];
+      its.forEach(i => { const r = rows.find(r => Math.abs(r.y - i.y) < 3); r ? r.it.push(i) : rows.push({ y: i.y, it: [i] }); });
+      rows.sort((a, b) => b.y - a.y).forEach(r => {
+        r.it.sort((a, b) => a.x - b.x);
+        const segs = []; // Spalten: Lücke > 14 pt = neue Spalte
+        r.it.forEach(i => { const s = segs[segs.length - 1]; if (s && i.x - s.end < 14) { s.t += (i.x - s.end > 1.5 ? ' ' : '') + i.t; s.end = i.x + i.w; } else segs.push({ x: i.x, end: i.x + i.w, t: i.t }); });
+        segs.forEach(s => s.t = s.t.replace(/\s+/g, ' ').trim());
+        out.push({ page: p, segs: segs.filter(s => s.t), txt: segs.map(s => s.t).join('   ') });
+      });
+    }
+    return out;
+  }
+  async function loadCatalog() {
+    if (CATALOG) return CATALOG;
+    const pg = async url => { const f = await api(url + '&itemsPerPage=250&page=1'); const out = [f]; for (let p = 2; p <= (f.lastPageNumber || 1); p++) out.push(await api(url + '&itemsPerPage=250&page=' + p)); return out.flatMap(j => j.entries || []); };
+    const [vars, items] = await Promise.all([pg('/rest/items/variations?isActive=true&with=variationBarcodes,variationSalesPrices'), pg('/rest/items?lang=de')]);
+    const I = {}; items.forEach(i => { const t = (i.texts || []).find(x => x.lang === 'de') || (i.texts || [])[0]; I[i.id] = t ? t.name1 : ''; });
+    const byNr = {}, byEan = {};
+    vars.forEach(v => { v._name = (v.name || I[v.itemId] || v.number || '').trim(); if (v.number) byNr[String(v.number).toLowerCase()] = v; (v.variationBarcodes || []).forEach(b => { if (b.code) byEan[String(b.code)] = v; }); });
+    CATALOG = { vars, byNr, byEan };
+    return CATALOG;
+  }
+  const deNum = s => { s = String(s).trim(); if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, ''); return parseFloat(s.replace(',', '.')); };
+  const OWN = /keycoon|firemat|noosy|vilbeler|60388|DE ?254 ?290 ?293/i;
+  const NOISE = /^(summe|gesamt|zwischensumme|netto|brutto|mwst|ust|umsatzsteuer|versand|porto|fracht|lieferkosten|rabatt|skonto|seite|page|iban|bic|bank|tel|fax|e-?mail|www|ust-?id|steuer|amtsgericht|hrb|geschäftsführ)/i;
+  function parseAddrBlock(L) {
+    L = L.map(s => s.replace(/^(z\.?\s?hd\.?|attn\.?:?)\s*/i, m => m)).filter(s => s && !OWN.test(s));
+    const pi = L.findIndex(s => /^(?:D-?\s?|DE-?\s?)?\d{5}\s+\S/.test(s) || /^(?:A-?\s?|AT-?\s?)\d{4}\s+\S/.test(s));
+    if (pi < 1) return null;
+    const pm = L[pi].match(/^(?:(D|DE|A|AT)-?\s?)?(\d{4,5})\s+(.+)$/);
+    const a = { postalCode: pm[2], town: pm[3].replace(/\s+(Deutschland|Germany|Österreich|Austria)$/i, '').trim(), countryId: 1 };
+    const iso = /^(A|AT)$/i.test(pm[1] || '') || pm[2].length === 4 || /österreich|austria/i.test(L.slice(pi, pi + 2).join(' ')) ? 'AT' : 'DE';
+    const cid = Object.keys(CTRY).find(id => CTRY[id] === iso); if (cid) a.countryId = Number(cid);
+    let si = pi - 1; const sm = L[si].match(/^(.*?[^\d\s].*?)\s+(\d+\s?[a-zA-Z]?(?:\s?[-\/]\s?\d+\s?[a-zA-Z]?)?)$/);
+    if (sm && !/postfach/i.test(L[si])) { a.address1 = sm[1].replace(/,$/, ''); a.address2 = sm[2].replace(/\s/g, ''); } else { a.address1 = L[si]; a.address2 = ''; }
+    const names = L.slice(Math.max(0, si - 3), si);
+    const firm = /gmbh|ag\b|kg\b|e\.\s?k\.|mbh|ug\b|eg\b|gbr|ohg|se\b|ltd|inc|klinik|stadt|gemeinde|verwaltung|universit|schule|kranken|amt\b|polizei|werk|verein|stiftung|institut|zentrum|praxis|hotel|bau|technik|service|handel/i;
+    const fi = names.findIndex(n => firm.test(n));
+    a.name1 = fi >= 0 ? names[fi] : (names.length > 1 ? names[0] : '');
+    const rest = names.filter((n, i) => i !== (fi >= 0 ? fi : (names.length > 1 ? 0 : -1)));
+    const person = rest.find(n => /^(herr|frau|z\.?\s?hd|attn)/i.test(n)) || rest[rest.length - 1] || '';
+    const other = rest.filter(n => n !== person);
+    let pn = person; for (let k = 0; k < 4; k++) pn = pn.replace(/^(z\.?\s?hd\.?\s*(von)?|attn\.?:?|herrn?|frau|dr\.?)\s+/i, ''); const pp = pn.trim().split(/\s+/);
+    if (pp[0]) { a.name3 = pp.length > 1 ? pp.pop() : pp[0]; a.name2 = pp.length && a.name3 !== pp[0] ? pp.join(' ') : (pp.length ? pp.join(' ') : ''); if (a.name2 === a.name3) a.name2 = ''; }
+    if (other.length) a.address3 = other.join(' ').slice(0, 50);
+    return a;
+  }
+  function blockAt(lines, i, x0) { // Zeilen unter einem Stichwort in derselben Spalte
+    const out = [];
+    const first = lines[i].segs.find(s => Math.abs(s.x - x0) < 4);
+    const after = first ? first.t.replace(/^.*?(anschrift|adresse|empfänger|lieferung an|ship to|delivery address)[^:]*:?\s*/i, '').trim() : '';
+    if (after) out.push(after);
+    for (let k = i + 1; k < Math.min(lines.length, i + 9); k++) {
+      const s = lines[k].segs.filter(s => s.x >= x0 - 25 && s.x <= x0 + 160).map(s => s.t).join(' ').trim();
+      if (!s) { if (out.length) break; else continue; }
+      out.push(s);
+      if (/^(?:D-?\s?|DE-?\s?|A-?\s?|AT-?\s?)?\d{4,5}\s+\S/.test(s)) break;
+    }
+    return out;
+  }
+  function parseOrderPdf(lines, cat) {
+    const all = lines.map(l => l.txt), text = all.join('\n');
+    const r = { emails: [], vat: '', ref: '', net: true, ship: null, bill: null, items: [], unmatched: [], firmHints: [] };
+    r.emails = [...new Set((text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) || []).map(s => s.toLowerCase().replace(/\.$/, '')))].filter(e => !OWN.test(e));
+    const vats = (text.match(/\b(DE|AT|FR|NL|BE|IT|ES|PL|LU|DK|CZ)\s?\d[\d ]{7,11}\d\b/g) || []).map(s => s.replace(/\s/g, '')).filter(v => !OWN.test(v)); r.vat = vats[0] || '';
+    const rm = text.match(/(bestell(?:ung)?(?:s)?[-\s]?(?:nr\.?|nummer|no\.?)|auftrags?[-\s]?(?:nr\.?|nummer)|ihre?\s+bestellung|po[-\s]?(?:nr\.?|number|no\.?)|order\s?(?:no\.?|number)|bestellnr\.?)\s*[.:#]?\s*([A-Z0-9][A-Z0-9\-\/]{2,})/i);
+    if (rm) r.ref = rm[2];
+    if (/brutto|inkl\.?\s*(mwst|ust)/i.test(text) && !/netto|zzgl\.?\s*(mwst|ust)|exkl/i.test(text)) r.net = false;
+    // Lieferadresse
+    const kw = /(liefer(an)?schrift|lieferadresse|versandadresse|anliefer(ung|adresse)|warenempfänger|lieferung an|ship to|delivery address)/i;
+    for (let i = 0; i < lines.length && !r.ship; i++) { const s = lines[i].segs.find(s => kw.test(s.t)); if (s) r.ship = parseAddrBlock(blockAt(lines, i, s.x)); }
+    // Absender = Kunde: erste Adresse mit PLZ, die nicht unsere ist (meist Briefkopf / Absenderzeile)
+    for (let i = 0; i < Math.min(lines.length, 60) && !r.bill; i++) {
+      for (const s of lines[i].segs) {
+        if (OWN.test(s.t) || kw.test(s.t)) continue;
+        const one = s.t.split(/\s[·•|,–-]\s|\s{2,}/).map(x => x.trim()).filter(Boolean); // Absenderzeile „Firma · Straße 1 · 12345 Ort“
+        if (one.length >= 3 && one.some(x => /^\d{5}\s/.test(x))) { const a = parseAddrBlock(one); if (a) { r.bill = a; break; } }
+      }
+    }
+    if (!r.bill) { for (let i = 0; i < Math.min(lines.length, 40) && !r.bill; i++) { const s = lines[i].segs.find(s => /^(?:D-?\s?)?\d{5}\s+\S/.test(s.t) && !OWN.test(s.t)); if (s) { const blk = []; for (let k = Math.max(0, i - 4); k <= i; k++) { const t = lines[k].segs.filter(z => Math.abs(z.x - s.x) < 30).map(z => z.t).join(' '); if (t && !OWN.test(t) && !kw.test(t)) blk.push(t); } const a = parseAddrBlock(blk); if (a && (!r.ship || a.postalCode !== r.ship.postalCode || a.address1 !== r.ship.address1)) r.bill = a; } } }
+    r.firmHints = all.slice(0, 15).filter(s => /gmbh|ag\b|kg\b|mbh|e\.\s?k\.|ug\b|eg\b/i.test(s) && !OWN.test(s)).map(s => s.split('   ')[0]);
+    // Artikel
+    const PRICE = /\d{1,3}(?:\.\d{3})*,\d{2,4}\b|\b\d+\.\d{2}\b/g;
+    lines.forEach(l => {
+      const t = l.txt.replace(/\b\d{1,2}\.\d{1,2}\.\d{2,4}\b/g, ' '); if (OWN.test(t) && !/\d+,\d{2}/.test(t)) return;
+      const toks = t.split(/[\s|;]+/).map(x => x.replace(/^[^\w]+|[^\w]+$/g, '')).filter(Boolean);
+      let v = null, hit = '';
+      for (const k of toks) { if (/^\d{8}$|^\d{13}$/.test(k) && cat.byEan[k]) { v = cat.byEan[k]; hit = k; break; } }
+      const hasPrice = PRICE.test(t); PRICE.lastIndex = 0;
+      if (!v) for (const k of toks) { const c = cat.byNr[k.toLowerCase()]; if (c && (!/^\d{5}$/.test(k) || hasPrice || !new RegExp('\\b' + k + '\\s+[A-ZÄÖÜ][a-zäöüß]+').test(t))) { v = c; hit = k; break; } }
+      const prices = (t.match(PRICE) || []).map(deNum).filter(n => n > 0);
+      if (!v && (!prices.length || NOISE.test(t))) return;
+      if (!v && NOISE.test(t)) return;
+      // Menge
+      let qty = 0; const qm = t.match(/(\d+(?:,\d+)?)\s*(?:stk\.?|stück|st\.|stck\.?|pcs|pc\.?|x\b|st\b|pck|vpe)/i);
+      if (qm) qty = deNum(qm[1]);
+      if (!qty) { const ints = toks.filter(k => /^\d{1,4}$/.test(k) && k !== hit && !(t.match(PRICE) || []).some(p => p.includes(k + ',') || p.startsWith(k + '.'))).map(Number).filter(n => n > 0 && n < 10000); qty = ints.length ? ints[ints.length > 1 && ints[0] <= 3 && /^pos|^\d+\s/i.test(t) ? 1 : 0] : 1; }
+      let price = 0;
+      if (prices.length >= 2) { price = prices.find(p => prices.some(q => q !== p && Math.abs(q - p * qty) < 0.05)) || prices[0]; } else if (prices.length === 1) price = prices[0];
+      const dm = t.match(/(\d+(?:,\d+)?)\s*%/); const disc = dm && ![19, 7, 20, 0].includes(deNum(dm[1])) ? deNum(dm[1]) : 0;
+      if (!v) { // unsicher: Name/Maß vergleichen
+        const norm = s => s.toLowerCase().replace(/×/g, 'x').replace(/(\d+)\s*x\s*(\d+)/g, '$1x$2');
+        const lw = new Set(norm(t).split(/[^a-zäöüß0-9x]+/).filter(w => w.length >= 3));
+        let best = null, bs = 0, second = 0;
+        cat.vars.forEach(c => { const nw = norm(c._name).split(/[^a-zäöüß0-9x]+/).filter(w => w.length >= 3); let s = 0; nw.forEach(w => { if (lw.has(w)) s += /\dx\d/.test(w) ? 3 : 1; }); if (s > bs) { second = bs; bs = s; best = c; } else if (s > second) second = s; });
+        if (best && bs >= 4 && bs > second) r.items.push({ v: best, qty, price, disc, line: t, sure: false });
+        else if (prices.length && qty && !/(summe|gesamt|mwst|ust|umsatzsteuer|versand|porto|fracht|rabatt|skonto|datum|bestellung|seite)/i.test(t)) r.unmatched.push(l.txt);
+        return;
+      }
+      r.items.push({ v, qty, price, disc, line: t, sure: true });
+    });
+    return r;
+  }
+  async function importPdf(file) {
+    const box = $('#pdf-res'); box.style.display = ''; box.className = 'pdfres'; box.innerHTML = '⏳ Lese PDF …';
+    try {
+      const [lines, cat] = await Promise.all([file.arrayBuffer().then(b => pdfLines(new Uint8Array(b))), loadCatalog()]);
+      if (!lines.length) { box.className = 'pdfres err'; box.innerHTML = '✖ In der PDF ist kein Text (eingescannt?) – bitte von Hand eingeben.'; return; }
+      const r = parseOrderPdf(lines, cat);
+      const log = [];
+      // Kunde suchen
+      let found = null, how = '';
+      const q = async s => { try { return (await api('/rest/accounts/contacts?itemsPerPage=5&with=accounts,options&fullText=' + encodeURIComponent(s))).entries || []; } catch (e) { return []; } };
+      for (const e of r.emails) { const l = await q(e); if (l.length) { found = l[0]; how = 'E-Mail ' + e; break; } }
+      if (!found && r.vat) { const l = await q(r.vat); if (l.length) { found = l[0]; how = 'USt-ID ' + r.vat; } }
+      for (const n of [r.bill && r.bill.name1, ...r.firmHints].filter(Boolean)) { if (found) break; const l = await q(n.slice(0, 40)); if (l.length === 1) { found = l[0]; how = 'Firma „' + n + '“'; } }
+      if (found) {
+        if (MODE !== 'find') root.querySelector('#c-kunde .tabs button[data-m=find]').click();
+        await pickCustomer(found);
+        log.push(`✔ Kunde gefunden (${esc(how)}): <b>${esc(CUST.name)}</b> · Kunde ${found.id}`);
+        if (r.ship) {
+          const same = a => a && String(a.postalCode || '') === r.ship.postalCode && String(a.address1 || '').toLowerCase().slice(0, 6) === String(r.ship.address1 || '').toLowerCase().slice(0, 6);
+          const dd = $('#a-shipdd');
+          if (same(CUST.bill)) { dd.value = 'same'; dd.onchange(); log.push('✔ Lieferadresse = Rechnungsadresse'); }
+          else { const hit = (CUST.ships || []).find(same); if (hit) { dd.value = String(hit.id); dd.onchange(); log.push('✔ Lieferadresse: hinterlegte Adresse gewählt'); } else { dd.value = 'new'; dd.onchange(); addrForm($('#a-ship'), r.ship); log.push('⚠ Lieferadresse aus PDF als <b>neue Lieferadresse</b> eingetragen – bitte prüfen'); } }
+        }
+      } else {
+        root.querySelector('#c-kunde .tabs button[data-m=new]').click();
+        const b = r.bill || r.ship || {};
+        $('#n-firma').value = b.name1 || ''; $('#n-vn').value = b.name2 || ''; $('#n-nn').value = b.name3 || ''; $('#n-mail').value = r.emails[0] || ''; $('#n-vat').value = r.vat || '';
+        addrForm($('#a-bill'), Object.assign({ email: r.emails[0] || '' }, b));
+        if (r.ship && r.bill && (r.ship.postalCode !== r.bill.postalCode || r.ship.address1 !== r.bill.address1)) { $('#a-same').checked = false; $('#a-same').onchange(); addrForm($('#a-ship'), r.ship); }
+        log.push('⚠ Kunde nicht in Plenty gefunden → <b>Neuer Kunde</b> vorausgefüllt – bitte Daten prüfen' + (r.emails[0] ? '' : ' (keine E-Mail in der PDF)'));
+        gate();
+      }
+      // Artikel
+      if (r.items.length) {
+        for (const it of r.items) {
+          const v = it.v, gross = it.price > 0 ? Math.round((r.net ? it.price * VAT : it.price) * 100) / 100 : priceOf(v);
+          POS.push({ vid: v.id, itemId: v.itemId, number: v.number, name: v._name || v.number, qty: it.qty || 1, price: gross, disc: it.disc || 0, pdf: it.sure ? 'ok' : 'unsicher' });
+        }
+        renderPos(); gate();
+        const uns = r.items.filter(i => !i.sure).length;
+        log.push(`✔ ${r.items.length} Artikel übernommen (Preise ${r.net ? 'netto' : 'brutto'} aus PDF)${uns ? ` · <b style="color:#b05a00">${uns} unsicher zugeordnet – bitte prüfen</b>` : ''}`);
+      } else log.push('⚠ Keine Artikel erkannt – bitte von Hand hinzufügen');
+      if (r.unmatched.length) log.push('⚠ Nicht zugeordnet (bitte von Hand):<br>' + r.unmatched.slice(0, 8).map(s => '· ' + esc(s.slice(0, 120))).join('<br>'));
+      if (r.ref) { $('#f-ref').value = r.ref; log.push('✔ Bestellnummer des Kunden: <b>' + esc(r.ref) + '</b>'); }
+      $('#f-type').value = '1'; $('#f-type').dispatchEvent(new Event('change'));
+      box.innerHTML = `<b>📄 ${esc(file.name)} eingelesen</b> – bitte alles prüfen, dann unten „Auftrag erstellen“.<br>${log.join('<br>')}<details style="margin-top:6px"><summary>Text der PDF anzeigen</summary><pre style="white-space:pre-wrap;font-size:11px;max-height:260px;overflow:auto">${esc(lines.map(l => l.txt).join('\n'))}</pre></details>`;
+    } catch (e) { box.className = 'pdfres err'; box.innerHTML = '✖ PDF konnte nicht gelesen werden: ' + esc(e.message); }
+  }
+  $('#pdf-file').onchange = e => { const f = e.target.files[0]; if (f) importPdf(f); e.target.value = ''; };
+  const drop = $('#pdf-drop');
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const f = [...e.dataTransfer.files].find(f => /pdf$/i.test(f.name) || f.type === 'application/pdf'); if (f) importPdf(f); };
+  drop.onclick = () => $('#pdf-file').click();
+
   function reset() {
     ORDER = null; EDIT = false; fillStatus(); payTerms(); applyState();
-    CUST = null; HIST = {}; HIST_FOR = null; POS = []; renderPos();
+    CUST = null; HIST = {}; HIST_FOR = null; POS = []; renderPos(); $('#pdf-res').style.display = 'none';
     ['#k-q', '#n-firma', '#n-vat', '#n-vn', '#n-nn', '#n-mail', '#n-tel', '#f-ref', '#f-note', '#f-doctext'].forEach(s => $(s).value = ''); $('#n-ziel').value = '14'; $('#n-valuta').value = '14'; $('#n-class').value = String(B2B); syncErech();
     $('#p-ship').value = '0'; $('#p-shipn').value = '0,00'; $('#k-sel').innerHTML = ''; $('#k-hits').style.display = 'none';
     $('#a-form').style.display = MODE === 'new' ? '' : 'none'; $('#a-hint').style.display = MODE === 'new' ? 'none' : '';
