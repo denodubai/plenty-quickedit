@@ -56,6 +56,8 @@
 #ks a.oid{font-weight:700;color:#1d2a33;text-decoration:none;border-bottom:1px dotted #2e7d9a}#ks a.oid:hover{color:#2e7d9a}
 #ks button.doc{padding:4px 10px;margin-right:4px;background:#2e7d9a;font-weight:800}
 #ks button.doc[data-doc=delivery_note]{background:#24475a}
+#ks button.exp{background:none;color:#2e7d9a;border:0;padding:0 6px 0 0;font-size:14px;cursor:pointer}
+#ks tr.itrow>td{background:#f4f8fa;padding:6px 10px 10px 34px}#ks table.it{width:auto;min-width:640px;font-size:12.5px;background:#fff;border:1px solid #d5dde1}#ks table.it th{background:#e6ecef;font-size:12px}#ks table.it td,#ks table.it th{padding:4px 8px}#ks table.it tr.ship td{color:#666}
 #ks a.trk{font-size:12px;color:#2e7d9a;text-decoration:none;white-space:nowrap}#ks a.trk:hover{text-decoration:underline}
 #ks button.doc.mail{background:#d68a00}
 #ks .mbox{background:#fff;border-radius:8px;width:min(900px,96vw);max-height:94vh;display:flex;flex-direction:column;padding:14px 18px;gap:8px}
@@ -192,10 +194,35 @@
     $('#s-res').innerHTML = `<table><thead><tr><th>Auftrag</th><th>Datum</th><th>Kanal</th><th>Kunde</th><th>Bestell-Nr.</th><th>Sendung</th><th>Zahlungsart</th><th>Status</th><th class="r">Betrag</th><th>Dokumente</th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table>${list.length > 500 ? '<div class="info">… nur die ersten 500 angezeigt – bitte eingrenzen.</div>' : ''}`;
     $('#s-res').querySelectorAll('button.doc[data-doc]').forEach(b => b.onclick = () => openDoc(Number(b.closest('tr').dataset.id), b.dataset.doc, b));
     $('#s-res').querySelectorAll('button.doc.mail').forEach(b => b.onclick = () => mailDlg(Number(b.closest('tr').dataset.id)));
+    $('#s-res').querySelectorAll('button.exp').forEach(b => b.onclick = () => toggleItems(b));
   }
   // Sendungsnummer(n) → DHL-Sendungsverfolgung im neuen Fenster
   const trackUrl = n => 'https://www.dhl.de/de/privatkunden/pakete-empfangen/verfolgen.html?piececode=' + encodeURIComponent(n);
   const trackHtml = o => [...new Set((o.shippingPackages || []).map(p => String(p.packageNumber || '').trim()).filter(Boolean))].map(n => `<a class="trk" href="${trackUrl(n)}" target="_blank" rel="noopener" title="Bei DHL verfolgen">📦 ${esc(n)}</a>`).join('<br>') || '<span class="sm">–</span>';
+  // Aufklappen: gekaufte Artikel mit Menge und Preis
+  const VNR = {};
+  async function toggleItems(b) {
+    const tr = b.closest('tr'), nx = tr.nextElementSibling;
+    if (nx && nx.classList.contains('itrow')) { nx.remove(); b.textContent = '▸'; return; }
+    b.textContent = '▾';
+    const o = ROWS.find(x => x.id == tr.dataset.id); if (!o) return;
+    const d = document.createElement('tr'); d.className = 'itrow';
+    d.innerHTML = `<td colspan="${tr.children.length}"><div class="items">lade …</div></td>`; tr.after(d);
+    const its = (o.orderItems || []).filter(i => i.typeId !== 9);
+    const need = [...new Set(its.map(i => i.itemVariationId).filter(v => v > 0 && !(v in VNR)))];
+    if (need.length) { try { const j = await api('/rest/items/variations?itemsPerPage=100&id=' + need.join(',')); (j.entries || []).forEach(v => VNR[v.id] = v.number); } catch (e) {} need.forEach(v => { if (!(v in VNR)) VNR[v] = ''; }); }
+    const am = (o.amounts || []).find(x => x.isSystemCurrency) || (o.amounts || [])[0] || {};
+    const cur = am.currency;
+    const lbl = { 1: '', 2: 'Bundle', 3: 'Bundle-Teil', 4: 'Gutschein', 5: 'Gutschein', 6: 'Versand', 7: 'Zahlungsaufschlag', 8: 'Geschenkverpackung', 11: 'Pfand', 12: 'Bestellartikel' };
+    const rows = its.map(i => {
+      const a = (i.amounts || []).find(x => x.isSystemCurrency) || (i.amounts || [])[0] || {};
+      const q = Number(i.quantity) || 0, disc = a.isPercentage && Number(a.discount) ? Number(a.discount) : 0;
+      const g = Number(a.priceGross ?? a.priceOriginalGross ?? 0), n = Number(a.priceNet ?? a.priceOriginalNet ?? 0);
+      const name = dec(String(i.orderItemName || '')).replace(/^\[[^\]]+\]\s*/, '');
+      return `<tr${i.typeId === 6 ? ' class="ship"' : ''}><td class="nw">${esc(VNR[i.itemVariationId] || (lbl[i.typeId] ?? ''))}</td><td>${esc(name)}</td><td class="r">${q}</td><td class="r">${eur(n, cur)}</td><td class="r">${eur(g, cur)}</td><td class="r">${disc ? disc + ' %' : ''}</td><td class="r"><b>${eur(q * g * (1 - disc / 100), cur)}</b></td></tr>`;
+    }).join('');
+    d.querySelector('.items').innerHTML = `<table class="it"><thead><tr><th>Art.-Nr.</th><th>Artikel</th><th class="r">Menge</th><th class="r">Einzel netto</th><th class="r">Einzel brutto</th><th class="r">Rabatt</th><th class="r">Summe brutto</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="6" class="r">Gesamt netto / brutto</td><td class="r"><b>${eur(am.netTotal, cur)} / ${eur(am.invoiceTotal ?? am.grossTotal, cur)}</b></td></tr></tfoot></table>`;
+  }
   function row(o) {
     const bid = ((o.addressRelations || []).find(r => r.typeId == 1) || {}).addressId;
     const rel = (o.addresses || []).find(x => x.id == bid) || (o.addresses || [])[0] || {};
@@ -206,7 +233,7 @@
     const mp = /amazon|otto/i.test(ref);
     const typ = o.typeId === 7 ? '<span class="chip">Angebot</span> ' : o.typeId === 4 ? '<span class="chip">Gutschrift</span> ' : o.typeId === 3 ? '<span class="chip">Retoure</span> ' : '';
     return `<tr data-id="${o.id}">
-      <td class="nw">${typ}<a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener">${o.id}</a></td>
+      <td class="nw"><button class="exp" title="Artikel anzeigen">▸</button>${typ}<a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener">${o.id}</a></td>
       <td class="nw">${deDate(o.createdAt)}<div class="sm">${(o.createdAt || '').slice(11, 16)}</div></td>
       <td class="nw">${esc(ref)}</td>
       <td><b>${esc(comp || pers || '–')}</b>${comp && pers ? '<div class="sm">' + esc(pers) + '</div>' : ''}<div class="sm">${esc([rel.postalCode, dec(rel.town || '')].filter(Boolean).join(' '))}${mail ? ' · ' + esc(mail) : ''}</div></td>
