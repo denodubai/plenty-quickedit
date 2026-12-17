@@ -47,9 +47,9 @@
 #ko{position:fixed;inset:0;z-index:2147483000;background:#f4f6f8;font:13px/1.35 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d2a33;display:flex;flex-direction:column}
 #ko header{display:flex;gap:6px;align-items:center;padding:8px 12px;background:#173f52;color:#fff;flex-wrap:wrap}
 #ko nav.top{display:flex;gap:4px;padding:6px 12px 0;background:#102a36}
-#ko nav.top a{color:#cfe0e8;text-decoration:none;padding:7px 18px;border-radius:6px 6px 0 0;font-weight:600;background:#1b3340}
-#ko nav.top a:hover{background:#24475a;color:#fff}
-#ko nav.top a.on{background:#173f52;color:#fff;box-shadow:inset 0 3px 0 #2e9a6b}
+#ko nav.top a{color:#000;text-decoration:none;padding:7px 18px;border-radius:6px 6px 0 0;font-weight:700;background:#87ceeb}
+#ko nav.top a:hover{background:#b8e3f5;color:#000}
+#ko nav.top a.on{background:#fff;color:#000;box-shadow:inset 0 4px 0 #1e6fd9}
 #ko header .sep{margin-left:10px;color:#9fb6c1}
 #ko .tabs{display:flex;gap:2px;margin-right:10px}
 #ko .tabs a{background:#24475a;color:#fff;border-radius:4px 4px 0 0;padding:6px 14px;text-decoration:none}

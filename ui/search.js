@@ -35,9 +35,9 @@
 <style>
 #ks{position:fixed;inset:0;z-index:2147483000;background:#f4f6f8;font:13px/1.35 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d2a33;display:flex;flex-direction:column}
 #ks nav.top{display:flex;gap:4px;padding:6px 12px 0;background:#102a36}
-#ks nav.top a{color:#cfe0e8;text-decoration:none;padding:7px 18px;border-radius:6px 6px 0 0;font-weight:600;background:#1b3340}
-#ks nav.top a:hover{background:#24475a;color:#fff}
-#ks nav.top a.on{background:#173f52;color:#fff;box-shadow:inset 0 3px 0 #2e9a6b}
+#ks nav.top a{color:#000;text-decoration:none;padding:7px 18px;border-radius:6px 6px 0 0;font-weight:700;background:#87ceeb}
+#ks nav.top a:hover{background:#b8e3f5;color:#000}
+#ks nav.top a.on{background:#fff;color:#000;box-shadow:inset 0 4px 0 #1e6fd9}
 #ks .bar{background:#173f52;color:#fff;padding:10px 12px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
 #ks .bar label{display:block;font-size:11px;color:#a9c3cf;margin-bottom:2px}
 #ks .bar input,#ks .bar select{padding:7px 8px;border:0;border-radius:5px;font:inherit;font-size:14px}

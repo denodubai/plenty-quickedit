@@ -40,9 +40,9 @@
 <style>
 #kn{position:fixed;inset:0;z-index:2147483000;background:#f4f6f8;font:13px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d2a33;display:flex;flex-direction:column}
 #kn nav.top{display:flex;gap:4px;padding:6px 12px 0;background:#102a36}
-#kn nav.top a{color:#cfe0e8;text-decoration:none;padding:7px 18px;border-radius:6px 6px 0 0;font-weight:600;background:#1b3340}
-#kn nav.top a:hover{background:#24475a;color:#fff}
-#kn nav.top a.on{background:#173f52;color:#fff;box-shadow:inset 0 3px 0 #2e9a6b}
+#kn nav.top a{color:#000;text-decoration:none;padding:7px 18px;border-radius:6px 6px 0 0;font-weight:700;background:#87ceeb}
+#kn nav.top a:hover{background:#b8e3f5;color:#000}
+#kn nav.top a.on{background:#fff;color:#000;box-shadow:inset 0 4px 0 #1e6fd9}
 #kn .wrap{flex:1;overflow:auto;padding:14px 16px 40px}
 #kn .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:1500px}
 #kn .card{background:#fff;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.12);padding:14px 16px}
