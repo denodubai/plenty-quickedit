@@ -42,6 +42,8 @@
   const root = document.createElement('div'); window.__QE = root;
   root.innerHTML = `
 <style>
+#ko h2 button.pick{margin-left:14px;background:#fff;color:#1d6b4a;border:0;border-radius:5px;padding:3px 12px;font-weight:700;font-size:13px;cursor:pointer;vertical-align:middle}
+#ko h2 button.pick:hover{background:#e6f5ee}
 #ko{position:fixed;inset:0;z-index:2147483000;background:#f4f6f8;font:13px/1.35 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d2a33;display:flex;flex-direction:column}
 #ko header{display:flex;gap:6px;align-items:center;padding:8px 12px;background:#173f52;color:#fff;flex-wrap:wrap}
 #ko nav.top{display:flex;gap:4px;padding:6px 12px 0;background:#102a36}
@@ -415,6 +417,53 @@
     return `<div class="it"><b>${i.quantity}×</b> ${bundle ? '<b>Set</b> ' : ''}<b>${esc(nr)}</b> · ${esc(n.slice(0, 60))}${i.attributeValues ? ' · <i>' + esc(i.attributeValues) + '</i>' : ''}</div>`;
   }
 
+  /* ---------- Pickliste für „Freigabe Versand“: genau die angezeigten Aufträge, Artikel je SKU zusammengezählt, nach Gruppen ---------- */
+  function pickList() {
+    const os = SHOWN[5] || [];
+    if (!os.length) return alert('In „Freigabe Versand“ sind keine Aufträge.');
+    const P = {};
+    os.forEach(o => {
+      const hasParts = o._items.some(i => i.typeId == 3);
+      o._items.forEach(i => {
+        if (!(i.itemVariationId > 0)) return;
+        if (hasParts && (i.typeId == 2 || /^\s*BUNDLE/i.test(dec(i.orderItemName)))) return; // Set: die Einzelteile werden gepickt
+        const vid = i.itemVariationId, k = String(vid);
+        const name = dec(i.orderItemName).replace(/^\s*BUNDLE\s*/i, '').replace(/\[[^\]]*\]\s*/g, '').trim();
+        const e = P[k] || (P[k] = { sku: VNUM[vid] || (dec(i.orderItemName).match(/\[([^\]]*)\]/) || [])[1] || String(vid), name, grp: VGROUP[vid] || 'Sonstige', qty: 0, orders: new Set(), attr: i.attributeValues || '' });
+        e.qty += Number(i.quantity) || 0; e.orders.add(o.id);
+      });
+    });
+    const all = Object.values(P);
+    const grs = ORDER.filter(g => all.some(e => e.grp === g)).concat([...new Set(all.map(e => e.grp))].filter(g => !ORDER.includes(g)));
+    const now = new Date(), stamp = now.toLocaleDateString('de-DE') + ' ' + now.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    const tot = all.reduce((s, e) => s + e.qty, 0);
+    const body = grs.map(g => {
+      const list = all.filter(e => e.grp === g).sort((a, b) => String(a.sku).localeCompare(String(b.sku), 'de', { numeric: true }));
+      return `<h2>${esc(g)} <span>${list.length} Artikel · ${list.reduce((s, e) => s + e.qty, 0)} Stück</span></h2><table><thead><tr><th class="c"></th><th class="q">Menge</th><th>SKU</th><th>Bezeichnung</th><th class="a">Aufträge</th></tr></thead><tbody>` +
+        list.map(e => `<tr><td class="c">☐</td><td class="q">${e.qty}×</td><td class="s">${esc(e.sku)}</td><td class="n">${esc(e.name)}${e.attr ? ' · <i>' + esc(e.attr) + '</i>' : ''}</td><td class="a">${e.orders.size}</td></tr>`).join('') + '</tbody></table>';
+    }).join('');
+    const html = `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Pickliste Freigabe Versand ${esc(stamp)}</title><style>
+@page{size:A4;margin:12mm}
+body{font:13px/1.3 -apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#000;margin:0 auto;max-width:190mm}
+.top{display:flex;align-items:baseline;gap:14px;border-bottom:3px solid #000;padding-bottom:6px;margin-bottom:4px}
+.top h1{font-size:22px;margin:0}.top .m{font-size:14px}
+.bar{margin:10px 0}.bar button{font-size:15px;padding:6px 16px;cursor:pointer}
+h2{font-size:17px;margin:16px 0 4px;padding:4px 8px;background:#000;color:#fff;break-after:avoid}h2 span{font-weight:400;font-size:13px;margin-left:10px}
+table{width:100%;border-collapse:collapse;break-inside:auto}tr{break-inside:avoid}
+th{text-align:left;font-size:11px;color:#444;border-bottom:1px solid #000;padding:2px 6px}
+td{border-bottom:1px solid #bbb;padding:6px;vertical-align:middle}
+td.c{font-size:22px;width:26px;text-align:center}
+td.q,th.q{width:70px;text-align:right}td.q{font-size:22px;font-weight:800;white-space:nowrap}
+td.s{font-size:20px;font-weight:800;white-space:nowrap;letter-spacing:.3px}
+td.n{font-size:12px}td.a,th.a{width:58px;text-align:center;font-size:12px;color:#333}
+@media print{.bar{display:none}h2{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style></head><body><div class="top"><h1>🧾 Pickliste – Freigabe Versand</h1><span class="m">${esc(stamp)} · <b>${os.length} Aufträge</b> · <b>${tot} Stück</b> · ${all.length} SKUs</span></div>
+<div class="bar"><button onclick="print()">🖨 Drucken</button></div>${body}</body></html>`;
+    const w = window.open('', '_blank');
+    if (!w) return alert('Popup wurde blockiert – bitte Popups für Plenty erlauben.');
+    w.document.open(); w.document.write(html); w.document.close();
+  }
+  let SHOWN = {}; // je Block die gerade angezeigten Aufträge (für die Pickliste)
   function render() {
     const q = $('#ko-q').value.trim().toLowerCase();
     const parts = q ? q.split(',').map(s => s.trim()).filter(Boolean) : [];
@@ -423,6 +472,7 @@
       os = os.filter(kanOk);
       if (CHIP === 'ERROR') os = os.filter(o => o._err && o._err.e.length); else if (CHIP === 'NOTE') os = os.filter(o => o._notes && o._notes.length); else if (CHIP !== 'Alle') os = os.filter(o => o._grp === CHIP);
       if (parts.length) os = os.filter(o => parts.some(p => o._txt.includes(p)));
+      SHOWN[b.id] = os;
       const folded = FOLD[b.id];
       let body = '';
       if (!folded) {
@@ -445,7 +495,7 @@
             }).join('') + '</tbody></table>';
         }
       }
-      return `<div class="blk"><h2 data-fold="${b.id}" style="background:${b.color}">${folded ? '▸' : '▾'} ${esc(b.name)} <small>(${os.length})</small></h2>${body}</div>`;
+      return `<div class="blk"><h2 data-fold="${b.id}" style="background:${b.color}">${folded ? '▸' : '▾'} ${esc(b.name)} <small>(${os.length})</small>${b.id === 5 && os.length ? '<button class="pick" title="Pickliste: alle Artikel aus „Freigabe Versand“ zusammengezählt, nach Gruppen">🧾 Pickliste</button>' : ''}</h2>${body}</div>`;
     }).join('');
     $('#ko-wrap').innerHTML = html;
     wire(); count();
@@ -483,6 +533,7 @@
       cb.closest('table').querySelectorAll('input[data-grp]').forEach(g => g.checked = cb.checked);
       count();
     });
+    root.querySelectorAll('h2 button.pick').forEach(b => b.onclick = e => { e.stopPropagation(); pickList(); });
     root.querySelectorAll('h2[data-fold]').forEach(h => h.onclick = () => { const k = h.dataset.fold; FOLD[k] = !FOLD[k]; try { localStorage.koFold = JSON.stringify(FOLD); } catch (e) {} render(); });
   }
 
