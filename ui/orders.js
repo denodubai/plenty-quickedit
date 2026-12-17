@@ -226,13 +226,26 @@
     const P = (why, extra) => ({ k: 'PAK', why, ...extra });
     const units = its.reduce((n, i) => n + Number(i.quantity), 0);
     if (units > KP_MAX_UNITS) return P(`${units} Stück > ${KP_MAX_UNITS} – sicherer als Paket`);
-    let g = ENVELOPE_G, stack = 0;
+    // Vorgaben Keycoon (17.12.2026): FireMats ab 3 Stück → Paket · Winkelschild 15×15 bis 3 Stück Warenpost, 20×20 immer Paket
+    // Black Edition 19×19 / 33×33 / 46×46 passen in die Warenpost, größere nicht
+    let g = ENVELOPE_G, stack = 0, fmUnits = 0, wk15 = 0;
     for (const i of its) {
       const d = VDIM[i.itemVariationId] || {}, q = Number(i.quantity), nm = dec(i.orderItemName).toLowerCase();
       if (!(d.w > 0)) return P('Gewicht fehlt bei ' + (VNUM[i.itemVariationId] || i.itemVariationId));
       g += d.w * q;
+      if (/winkelschild/.test(nm)) {
+        const big = /20\s?x\s?20/.test(nm) || Math.max(d.l, d.b, d.h) >= 190;
+        if (big) return P('Winkelschild 20×20 → immer Paket');
+        wk15 += q; if (wk15 > 3) return P(`${wk15} Winkelschilder 15×15 > 3 → Paket`);
+        stack += 30 + (q - 1) * 3; continue; // werden flach gedrückt / ineinandergesteckt
+      }
       const fm = /firemat|feuerfeste unterlage|brandschutz(unterlage|matte)/.test(nm);
       if (fm && /rolle|\b50\s?m\b/.test(nm)) return P('FireMat-Rolle');
+      if (fm && !/tasche|mappe|koffer|rucksack/.test(nm)) { fmUnits += q; if (fmUnits >= 3) return P(`${fmUnits} FireMats – ab 3 Stück Paket (sicherer)`); }
+      if (fm && /black/.test(nm) && !/tasche|mappe|koffer|rucksack/.test(nm)) {
+        if (/set/.test(nm) || !/\b(19|33|46)\s?x\s?(19|33|46)\b/.test(nm)) return P('Black Edition (Größe/Set) passt nicht in die Warenpost');
+        stack += 10 * q; continue;
+      }
       if (fm && !/gold/.test(nm) && /silk|green|unterlage|matte/.test(nm) && !/tasche|mappe|koffer|rucksack/.test(nm)) { stack += 10 * q; continue; } // Tuch, wird gefaltet
       const m = [d.l, d.b, d.h].sort((a, b) => b - a);
       if (!(m[0] > 0)) return P('Maße fehlen bei ' + (VNUM[i.itemVariationId] || i.itemVariationId));
