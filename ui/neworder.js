@@ -888,7 +888,8 @@
   /* ---------- Auftrag aus PDF einlesen (Bestellung des Kunden) ----------
      Liest den Text der PDF (pdf.js, lokal im Plugin), sucht Kunde (E-Mail / USt-ID / Firma), Lieferadresse,
      Bestellnummer und Artikel (Artikelnummer, EAN oder Name) und füllt die Maske. Nichts wird gespeichert –
-     erst „Auftrag erstellen“ legt an. Gescannte PDFs (nur Bild) haben keinen Text → abtippen. */
+     erst „Auftrag erstellen“ legt an. Gescannte PDFs (nur Bild, z. B. unterschrieben und eingescannt) werden per Texterkennung
+     (Tesseract, lokal im Plugin unter ui/ocr/) gelesen – nichts verlässt den Browser. */
   let PDFJS = null, CATALOG = null;
   const loadPdfJs = async () => {
     if (PDFJS) return PDFJS;
@@ -896,25 +897,71 @@
     PDFJS.GlobalWorkerOptions.workerSrc = new URL('pdfjs.worker.min.js', location.href).href;
     return PDFJS;
   };
-  async function pdfLines(buf) {
+  // Texterkennung für eingescannte Seiten: Tesseract (WebAssembly) + deutsche Sprachdaten aus ui/ocr/
+  let OCR = null;
+  const loadOcr = async () => {
+    if (OCR) return OCR;
+    const base = new URL('ocr/', location.href).href;
+    if (!window.TesseractCore) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = base + 'tesseract-core-simd-lstm.js'; sc.onload = ok; sc.onerror = () => no(new Error('Texterkennung ist im Plugin noch nicht installiert (ui/ocr fehlt)')); document.head.appendChild(sc); });
+    const M = await window.TesseractCore({ locateFile: f => base + f });
+    const td = await fetch(base + 'deu.traineddata').then(r => { if (!r.ok) throw new Error('Sprachdaten für die Texterkennung fehlen'); return r.arrayBuffer(); });
+    M.FS.writeFile('deu.traineddata', new Uint8Array(td));
+    const api = new M.TessBaseAPI();
+    if (api.Init(null, 'deu')) throw new Error('Texterkennung konnte nicht gestartet werden');
+    OCR = { M, api }; return OCR;
+  };
+  const OCR_DPI = 300;
+  async function ocrPage(page) { // → TSV von Tesseract (Wörter mit Position in Pixeln bei 300 dpi)
+    const { M, api } = await loadOcr();
+    const vp = page.getViewport({ scale: OCR_DPI / 72 });
+    const cv = document.createElement('canvas'); cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
+    const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    const png = new Uint8Array(await (await new Promise(ok => cv.toBlob(ok, 'image/png'))).arrayBuffer());
+    M.FS.writeFile('/input', png); api.SetImageFile();
+    const tsv = api.GetTSVText(0); api.Clear();
+    return tsv;
+  }
+  async function pdfLines(buf, onOcr) {
     const lib = await loadPdfJs();
     const doc = await lib.getDocument({ data: buf }).promise;
     const out = [];
+    out.ocr = 0;
     for (let p = 1; p <= doc.numPages; p++) {
-      const tc = await (await doc.getPage(p)).getTextContent();
+      const page = await doc.getPage(p);
+      const tc = await page.getTextContent();
       const its = tc.items.filter(i => i.str && i.str.trim()).map(i => ({ x: i.transform[4], y: i.transform[5], w: i.width || 0, t: i.str }));
-      its.sort((a, b) => b.y - a.y || a.x - b.x);
-      const rows = [];
-      its.forEach(i => { const r = rows.find(r => Math.abs(r.y - i.y) < 3); r ? r.it.push(i) : rows.push({ y: i.y, it: [i] }); });
-      rows.sort((a, b) => b.y - a.y).forEach(r => {
-        r.it.sort((a, b) => a.x - b.x);
-        const segs = []; // Spalten: Lücke > 14 pt = neue Spalte
-        r.it.forEach(i => { const s = segs[segs.length - 1]; if (s && i.x - s.end < 14) { s.t += (i.x - s.end > 1.5 ? ' ' : '') + i.t; s.end = i.x + i.w; } else segs.push({ x: i.x, end: i.x + i.w, t: i.t }); });
-        segs.forEach(s => s.t = s.t.replace(/\s+/g, ' ').trim());
-        out.push({ page: p, segs: segs.filter(s => s.t), txt: segs.map(s => s.t).join('   ') });
-      });
+      if (its.length >= 5) { rowsFrom(its, p, 3, out); continue; }
+      // kein Text auf der Seite → eingescannt → Texterkennung (nur die ersten 3 Seiten, danach kommen meist AGB)
+      if (p > 3) continue;
+      if (onOcr) onOcr(p, doc.numPages);
+      rowsFrom(ocrItems(await ocrPage(page), OCR_DPI / 72), p, 5, out); out.ocr++;
     }
     return out;
+  }
+  function ocrItems(tsv, scale) { // Tesseract-TSV → Wörter in pt (y nach oben wie bei pdf.js)
+    const its = [];
+    String(tsv).split('\n').forEach(l => {
+      const c = l.split('\t'); if (c[0] !== '5' || c.length < 12) return;
+      const t = c.slice(11).join(' ').replace(/^[’‘'`´"„“]+|[’‘'`´"“]+$/g, '').trim();
+      if (!t || +c[10] < 25 && !/\d/.test(t)) return;
+      const L = +c[6], T = +c[7], W = +c[8], Hh = +c[9];
+      its.push({ x: L / scale, y: -(T + Hh / 2) / scale, w: W / scale, t });
+    });
+    return its;
+  }
+  function rowsFrom(its, p, tol, out) { // Wörter → Zeilen, Zeilen → Spalten (Lücke > 14 pt = neue Spalte)
+    its.sort((a, b) => b.y - a.y || a.x - b.x);
+    const rows = [];
+    its.forEach(i => { const r = rows.find(r => Math.abs(r.y - i.y) < tol); r ? r.it.push(i) : rows.push({ y: i.y, it: [i] }); });
+    rows.sort((a, b) => b.y - a.y).forEach(r => {
+      r.it.sort((a, b) => a.x - b.x);
+      const segs = [];
+      r.it.forEach(i => { const s = segs[segs.length - 1]; if (s && i.x - s.end < 14) { s.t += (i.x - s.end > 1.5 ? ' ' : '') + i.t; s.end = i.x + i.w; } else segs.push({ x: i.x, end: i.x + i.w, t: i.t }); });
+      segs.forEach(s => s.t = s.t.replace(/\s+/g, ' ').trim());
+      const sg = segs.filter(s => s.t);
+      if (sg.length) out.push({ page: p, segs: sg, txt: sg.map(s => s.t).join('   ') });
+    });
   }
   async function loadCatalog() {
     if (CATALOG) return CATALOG;
@@ -938,11 +985,13 @@
     const a = { postalCode: pm[2], town: pm[3].replace(/\s+(Deutschland|Germany|Österreich|Austria)$/i, '').trim(), countryId: 1 };
     const iso = /^(A|AT)$/i.test(pm[1] || '') || pm[2].length === 4 || /österreich|austria/i.test(L.slice(pi, pi + 2).join(' ')) ? 'AT' : 'DE';
     const cid = Object.keys(CTRY).find(id => CTRY[id] === iso); if (cid) a.countryId = Number(cid);
-    const si = pi - 1; const sm = L[si].match(/^(.*?[^\d\s].*?)\s+(\d+\s?[a-zA-Z]?(?:\s?[-\/]\s?\d+\s?[a-zA-Z]?)?)$/);
+    const si = pi - 1; L[si] = L[si].replace(/([a-zäöüß.])(\d+\s?[a-zA-Z]?)$/, '$1 $2'); const sm = L[si].match(/^(.*?[^\d\s].*?)\s+(\d+\s?[a-zA-Z]?(?:\s?[-\/]\s?\d+\s?[a-zA-Z]?)?)$/);
     if (sm && !/postfach/i.test(L[si])) { a.address1 = sm[1].replace(/,$/, ''); a.address2 = sm[2].replace(/\s/g, ''); } else { a.address1 = L[si]; a.address2 = ''; }
-    const names = L.slice(Math.max(0, si - 4), si).filter(n => !/^(bitte|liefer|rechnungs|ansprech|tel|fax|e-?mail)|^firma:?$/i.test(n)).reduce((acc, n) => { if (acc.length && /^(gmbh|ag\b|kg\b|&\s?co|co\.?\s?kg|mbh|e\.\s?v\.|ug\b|ohg|se\b)/i.test(n)) acc[acc.length - 1] += ' ' + n; else acc.push(n); return acc; }, []);
+    const names = L.slice(Math.max(0, si - 4), si).filter(n => !/^\(?(bitte|liefer|rechnungs|ansprech|tel|fax|e-?mail)|^firma:?$|^\(.*\)$/i.test(n)).reduce((acc, n) => { if (acc.length && /^(gmbh|ag\b|kg\b|&\s?co|co\.?\s?kg|mbh|e\.\s?v\.|ug\b|ohg|se\b)/i.test(n)) acc[acc.length - 1] += ' ' + n; else acc.push(n); return acc; }, []);
     // 1. Zeile = Firma/Einrichtung, „Herr/Frau/z.Hd.“ = Person, Rest (Abteilung, Warenannahme, Zeiten) = Adresszusatz
-    const pIdx = names.findIndex(n => /^(herrn?|frau|z\.?\s?hd|attn|ansprechpartner|wempf)/i.test(n));
+    let pIdx = names.findIndex(n => /^(herrn?|frau|z\.?\s?hd|attn|ansprechpartner|wempf)/i.test(n));
+    const nv = pIdx < 0 ? names.findIndex((n, k) => k > 0 && /^[A-ZÄÖÜ][a-zäöüß\-]+,\s*[A-ZÄÖÜ][a-zäöüß\-]+$/.test(n)) : -1; // „Weimann, Daniela“
+    if (nv > 0) { const [nn, vn] = names[nv].split(/,\s*/); names[nv] = vn + ' ' + nn; pIdx = nv; }
     a.name1 = names[0] && names[0] !== names[pIdx] ? names[0] : '';
     if (pIdx >= 0) { let pn = names[pIdx]; for (let k = 0; k < 4; k++) pn = pn.replace(/^(z\.?\s?hd\.?\s*(von)?|attn\.?:?|ansprechpartner(in)?:?|wempf\.?:?|herrn?|frau|dr\.?)\s*/i, ''); const pp = pn.trim().split(/\s+/); a.name3 = pp.pop() || ''; a.name2 = pp.join(' '); }
     const other = names.filter((n, i) => i !== pIdx && n !== a.name1);
@@ -950,7 +999,7 @@
     if (!a.name1 && a.address3) { a.name1 = a.address3; delete a.address3; }
     return a;
   }
-  const ADR_KW = /(liefer(an)?schrift|lieferadresse|versandadresse|anliefer(ung|adresse)|warenempfänger|lieferung an|liefern sie an|ship to|delivery address)/i;
+  const ADR_KW = /(liefer(an)?schrift|lieferadresse|leistungsadresse|lieferort|versandadresse|anliefer(ung|adresse)|warenempfänger|lieferung an|liefern sie an|ship to|delivery address)/i;
   const BILL_KW = /(rechnungs(an)?schrift|rechnungsadresse|rechnung\s+an\b|bill to|invoice address)/i;
   function blockAt(lines, i, x0, kw) { // Zeilen unter einem Stichwort in derselben Spalte (oder alles in einer Zeile mit Kommas)
     const first = lines[i].segs.find(s => Math.abs(s.x - x0) < 4);
@@ -958,9 +1007,11 @@
     if (after && after.split(/,\s*/).length >= 3 && /\b\d{4,5}\s+\S/.test(after)) return after.replace(/[<>]+/g, '').split(/,\s*/);
     const out = after ? [after] : [];
     if (!after) { const right = lines[i].segs.find(s => s.x > x0 + 15 && s.x < x0 + 160 && !kw.test(s.t) && !/:\s|\d{1,2}\.\d{1,2}\.\d{2,4}/.test(s.t)); if (right) { out.push(right.t); x0 = right.x; } }
-    for (let k = i + 1; k < Math.min(lines.length, i + 10); k++) {
+    for (let k = i + 1; k < Math.min(lines.length, i + 12); k++) {
       const s = lines[k].segs.filter(s => s.x >= x0 - 25 && s.x <= x0 + 200).map(s => s.t).join(' ').trim();
-      if (!s) { if (out.length) break; else continue; }
+      if (!s) continue; // Zeile gehört zur anderen Spalte (z. B. unsere Anschrift links daneben)
+      const parts = s.split(/,\s*/);
+      if (parts.length >= 3 && parts.some(x => /^(?:D-?\s?)?\d{5}\s+\S/.test(x))) { out.push(...parts); break; }
       out.push(s);
       if (/^(?:D-?\s?|DE-?\s?|A-?\s?|AT-?\s?)?\d{4,5}\s+\S/.test(s)) break;
     }
@@ -977,16 +1028,22 @@
     const REFKW = /(bestell(?:ung)?(?:s)?[-\s]?(?:nr\.?|nummer|no\.?)|bestellnummer|bestellung(?:\s+nr\.?)?|auftrags?[-\s]?(?:nr\.?|nummer)|po[-\s]?(?:nr\.?|number|no\.?)|order\s?(?:no\.?|number))(?:\s*\/\s*datum)?/i;
     const goodRef = s => !!s && (s.match(/\d/g) || []).length >= 4 && !/^\d{1,2}\.\d{1,2}\.\d{2,4}$/.test(s);
     const REFTOK = /^([A-Z0-9][A-Z0-9\-\/.]{3,})/i;
+    // ganze Zelle, wenn sie nur aus einer Nummer besteht (auch „FB G -66373- SK“), sonst erstes Wort
+    const tok = t => { t = String(t || '').trim(); if (/^[A-Z0-9][A-Z0-9\-\/. ]{3,29}$/i.test(t) && goodRef(t) && / /.test(t) && !/\d{1,2}\.\d{1,2}\.\d{2,4}/.test(t)) return t.replace(/\s{2,}/g, ' '); return (t.match(REFTOK) || [])[1]; };
     for (let i = 0; i < lines.length && !r.ref; i++) {
       for (const sg of lines[i].segs) {
-        const m = sg.t.match(REFKW); if (!m) continue;
-        const rest = sg.t.slice(m.index + m[0].length).replace(/^[\s.:#]+/, '');
-        let t1 = (rest.match(REFTOK) || [])[1];
-        if (!goodRef(t1) && !rest) { const nxt = lines[i].segs.find(z => z.x > sg.x + 5 && z.x < sg.x + 260); t1 = nxt && (nxt.t.match(REFTOK) || [])[1]; }
-        if (!goodRef(t1) && !rest) for (let k = i + 1; k <= i + 3 && k < lines.length && !goodRef(t1); k++) { const z = lines[k].segs.find(z => Math.abs(z.x - sg.x) < 120); t1 = z && (z.t.match(REFTOK) || [])[1]; }
+        const head = /^(auftrag|bestellung|order|purchase order)\s*:?$/i.test(sg.t);
+        const m = head ? [sg.t] : sg.t.match(REFKW); if (!m) continue;
+        if (head) m.index = 0;
+        const rest = sg.t.slice(m.index + m[0].length).replace(/^[\s.:#]+/, '').replace(/^\([^)]*\)\s*/, '');
+        let t1 = tok(rest);
+        if (!goodRef(t1) && !rest) { const nxt = lines[i].segs.find(z => z.x > sg.x + 5 && z.x < sg.x + 260); t1 = nxt && tok(nxt.t); }
+        if (!goodRef(t1) && !rest) for (let k = i + 1; k <= i + 3 && k < lines.length && !goodRef(t1); k++) { const z = lines[k].segs.find(z => Math.abs(z.x - sg.x) < 120); t1 = z && tok(z.t); }
         if (goodRef(t1)) { r.ref = t1.replace(/\/$/, ''); break; }
       }
     }
+    r.invMail = ((text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) || []).map(x => x.toLowerCase()).find(x => /^(rechnung|xrechnung|invoice|eingangsrechnung|rechnungseingang|kreditoren)/.test(x) && !OWN.test(x)) || '');
+    const lw = text.match(/leitweg[-\s]?id\s*[:.]?\s*(\d{2,12}(?:\s?-\s?[0-9A-Z]{1,30})?\s?-\s?\d{2})\b/i); r.leitweg = lw ? lw[1].replace(/\s/g, '') : '';
     const om = text.match(/angebot(?:s)?[-\s]?(?:nr\.?|nummer)?\s*[.:#]?\s*(\d{5,6})/i); if (om) r.offer = Number(om[1]);
     const km = text.match(/unsere\s+kunden(?:nummer|nr\.?)\s*(?:bei\s+ihnen)?\s*[.:]?\s*(\d{2,6})\b/i); if (km) r.custNo = Number(km[1]);
     if (/brutto|inkl\.?\s*(mwst|ust)/i.test(text) && !/netto|zzgl\.?\s*(mwst|ust)|exkl|ohne\s+(mwst|ust)/i.test(text)) r.net = false;
@@ -996,7 +1053,7 @@
     let sender = null;
     for (let i = 0; i < Math.min(lines.length, 60) && !sender; i++) for (const s of lines[i].segs) {
       if (OWN.test(s.t) || ADR_KW.test(s.t)) continue;
-      const one = s.t.replace(/^(bestellung|bestellung\s+nr\.?\s*\S+)\s+/i, '').split(/\s[·•|,–-]\s/).map(x => x.trim().replace(/^D-\s?(?=\d{5}\s)/, '')).filter(Boolean);
+      const one = s.t.replace(/^(bestellung|bestellung\s+nr\.?\s*\S+)\s+/i, '').split(/\s[·•|,–\-»«°+®]\s/).map(x => x.trim().replace(/^D-\s?(?=\d{5}\s)/, '')).filter(Boolean);
       if (one.length >= 3 && one.some(x => /^\d{5}\s/.test(x))) {
         // „Firma · Postfach 1 · 12345 Ort · Straße 2 · 12346 Ort“ → Hausadresse statt Postfach
         const pz = one.map((x, k) => /^\d{5}\s/.test(x) ? k : -1).filter(k => k > 0);
@@ -1010,7 +1067,7 @@
     // ---- Artikel: Positionen können über mehrere Zeilen gehen (Menge/Preis in einer Zeile, Artikelnummer darunter oder umgekehrt)
     const PRICE = /\d{1,3}(?:\.\d{3})*,\d{2,4}\b|\b\d+\.\d{1,2}\b/g;
     const QTY = /(\d+(?:[.,]\d+)?)\s*(?:stk\.?|stück|st\.?|stck\.?|pcs|pc\.?|x\b|vpe|pack|einheit(?:\(en\)|en)?|me\b)(?![a-zäöü])/i;
-    const norm = s => s.toLowerCase().replace(/×/g, 'x').replace(/(\d+)\s*x\s*(\d+)(?:\s*cm)?/g, (m, a, b) => Math.min(+a, +b) + 'x' + Math.max(+a, +b));
+    const norm = s => s.toLowerCase().replace(/silk[\s\-]?a(?=[\s\-]|$)/g, 'silk-a').replace(/×/g, 'x').replace(/(\d+)\s*x\s*(\d+)(?:\s*cm)?/g, (m, a, b) => Math.min(+a, +b) + 'x' + Math.max(+a, +b));
     const ED = ['silk-a', 'greensilk', 'green silk', 'gold', 'black', 'silk'];
     const edOf = s => { s = norm(s); return ED.find(e => s.includes(e)) || ''; };
     const findV = t => {
@@ -1082,8 +1139,12 @@
   async function importPdf(file) {
     const box = $('#pdf-res'); box.style.display = ''; box.className = 'pdfres'; box.innerHTML = '⏳ Lese PDF …';
     try {
-      const [lines, cat] = await Promise.all([file.arrayBuffer().then(b => pdfLines(new Uint8Array(b))), loadCatalog()]);
-      if (!lines.length) { box.className = 'pdfres err'; box.innerHTML = '✖ In der PDF ist kein Text (eingescannt?) – bitte von Hand eingeben.'; return; }
+      const onOcr = (p, n) => { box.innerHTML = `⏳ Seite ${p} ist eingescannt – Texterkennung läuft (ca. 5–15 Sek.) …`; };
+      let lines;
+      try { [lines] = await Promise.all([file.arrayBuffer().then(b => pdfLines(new Uint8Array(b), onOcr)), loadCatalog()]); }
+      catch (e) { box.className = 'pdfres err'; box.innerHTML = '✖ Eingescannte PDF – Texterkennung nicht möglich: ' + esc(e.message) + '. Bitte von Hand eingeben.'; return; }
+      const cat = CATALOG;
+      if (!lines.length) { box.className = 'pdfres err'; box.innerHTML = '✖ In der PDF wurde kein Text gefunden – bitte von Hand eingeben.'; return; }
       const r = parseOrderPdf(lines, cat);
       const log = [];
       // Kunde suchen
@@ -1093,7 +1154,14 @@
       if (!found && r.custNo) { try { const c = await api('/rest/accounts/contacts/' + r.custNo + '?with[]=accounts&with[]=options'); if (c && c.id) { found = c; how = 'Kundennummer ' + r.custNo; } } catch (e) {} }
       for (const e of r.emails) { if (found) break; const l = await q(e); if (l.length) { found = l[0]; how = 'E-Mail ' + e; break; } }
       if (!found && r.vat) { const l = await q(r.vat); if (l.length) { found = l[0]; how = 'USt-ID ' + r.vat; } }
-      for (const n of [...new Set(r.firmHints)]) { if (found) break; const l = await q(n.slice(0, 40)); if (l.length === 1) { found = l[0]; how = 'Firma „' + n + '“'; } }
+      let similar = null;
+      for (const n of [...new Set(r.firmHints)]) {
+        if (found) break; const l = await q(n.slice(0, 40)); if (l.length !== 1) continue;
+        // nur über den Firmennamen gefunden: bloß übernehmen, wenn die Adresse aus der PDF dort hinterlegt ist (sonst andere Abteilung/anderer Standort)
+        const adrs = [...await api(`/rest/accounts/contacts/${l[0].id}/addresses?typeId=1`).catch(() => []), ...await api(`/rest/accounts/contacts/${l[0].id}/addresses?typeId=2`).catch(() => [])];
+        if ([r.bill, r.ship].filter(Boolean).some(a => adrs.some(x => sameAdr(x, a)))) { found = l[0]; how = 'Firma „' + n + '“ + Adresse'; }
+        else similar = { c: l[0], n };
+      }
       if (found) {
         if (MODE !== 'find') root.querySelector('#c-kunde .tabs button[data-m=find]').click();
         await pickCustomer(found); await loadHist(CUST);
@@ -1116,8 +1184,9 @@
         const b = r.bill || r.ship || {};
         $('#n-firma').value = b.name1 || ''; $('#n-vn').value = b.name2 || ''; $('#n-nn').value = b.name3 || ''; $('#n-mail').value = r.emails[0] || ''; $('#n-vat').value = r.vat || '';
         addrForm($('#a-bill'), Object.assign({ email: r.emails[0] || '' }, b));
-        if (r.ship && r.bill && (r.ship.postalCode !== r.bill.postalCode || r.ship.address1 !== r.bill.address1)) { $('#a-same').checked = false; $('#a-same').onchange(); addrForm($('#a-ship'), r.ship); }
+        if (r.ship && r.bill && (r.ship.postalCode !== r.bill.postalCode || r.ship.address1 !== r.bill.address1 || (r.ship.name3 || r.ship.address3) && !(r.bill.name3 || r.bill.address3))) { $('#a-same').checked = false; $('#a-same').onchange(); addrForm($('#a-ship'), r.ship); }
         log.push('⚠ Kunde nicht in Plenty gefunden → <b>Neuer Kunde</b> vorausgefüllt – bitte Daten prüfen' + (r.emails[0] ? '' : ' (keine E-Mail in der PDF)'));
+        if (similar) log.push(`ℹ Ähnlicher Kunde: <b>${esc(((similar.c.firstName || '') + ' ' + (similar.c.lastName || '')).trim())}</b> · Kunde ${similar.c.id} (Firma „${esc(similar.n)}“, aber andere Adresse) – falls derselbe Kunde, oben unter „Kunde suchen“ wählen`);
         gate();
       }
       // Artikel
@@ -1134,6 +1203,9 @@
       if (r.offer) log.push(`ℹ Bestellung bezieht sich auf <b>Angebot ${r.offer}</b>` + (OFFERS.some(o => o.id === r.offer) ? ' – wird beim Erstellen damit verknüpft' : ''));
       if (r.offer && OFFERS.some(o => o.id === r.offer)) { OFFER_SRC = r.offer; offerBanner(); }
       if (r.ref) { $('#f-ref').value = r.ref; log.push('✔ Bestellnummer des Kunden: <b>' + esc(r.ref) + '</b>'); }
+      if (r.leitweg) { const n = $('#f-note'); if (!n.value.includes(r.leitweg)) n.value = (n.value ? n.value + '\n' : '') + 'Leitweg-ID: ' + r.leitweg; log.push('⚠ <b>Leitweg-ID ' + esc(r.leitweg) + '</b> (öffentlicher Auftraggeber – Rechnung als XRechnung mit dieser ID) – in die Notiz übernommen'); }
+      if (r.invMail) log.push('ℹ Rechnungen per E-Mail an: <b>' + esc(r.invMail) + '</b>');
+      if (lines.ocr) log.push(`ℹ ${lines.ocr === 1 ? 'Seite war' : lines.ocr + ' Seiten waren'} eingescannt → per Texterkennung gelesen – <b>bitte Mengen und Preise besonders prüfen</b>`);
       $('#f-type').value = '1'; $('#f-type').dispatchEvent(new Event('change'));
       box.innerHTML = `<b>📄 ${esc(file.name)} eingelesen</b> – bitte alles prüfen, dann unten „Auftrag erstellen“.<br>${log.join('<br>')}<details style="margin-top:6px"><summary>Text der PDF anzeigen</summary><pre style="white-space:pre-wrap;font-size:11px;max-height:260px;overflow:auto">${esc(lines.map(l => l.txt).join('\n'))}</pre></details>`;
     } catch (e) { box.className = 'pdfres err'; box.innerHTML = '✖ PDF konnte nicht gelesen werden: ' + esc(e.message); }
