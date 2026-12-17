@@ -1053,7 +1053,7 @@
     let sender = null;
     for (let i = 0; i < Math.min(lines.length, 60) && !sender; i++) for (const s of lines[i].segs) {
       if (OWN.test(s.t) || ADR_KW.test(s.t)) continue;
-      const one = s.t.replace(/^(bestellung|bestellung\s+nr\.?\s*\S+)\s+/i, '').split(/\s[·•|,–\-»«°+®]\s/).map(x => x.trim().replace(/^D-\s?(?=\d{5}\s)/, '')).filter(Boolean);
+      const one = s.t.replace(/^(bestellung|bestellung\s+nr\.?\s*\S+)\s+/i, '').split(/\s[·•|,–\-»«°+®]{1,2}\s/).map(x => x.trim().replace(/^D-\s?(?=\d{5}\s)/, '')).filter(Boolean);
       if (one.length >= 3 && one.some(x => /^\d{5}\s/.test(x))) {
         // „Firma · Postfach 1 · 12345 Ort · Straße 2 · 12346 Ort“ → Hausadresse statt Postfach
         const pz = one.map((x, k) => /^\d{5}\s/.test(x) ? k : -1).filter(k => k > 0);
