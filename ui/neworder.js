@@ -220,9 +220,16 @@
 
   /* ---------- Adressformular ---------- */
   const AF = [['name1', 'Firma', 50], ['name2', 'Vorname', 50], ['name3', 'Nachname', 50], ['name4', 'Namenszusatz', 50], ['address1', 'Straße', 50], ['address2', 'Hausnr.', 10], ['address3', 'Adresszusatz', 50], ['postalCode', 'PLZ', 10], ['town', 'Ort', 40]];
+  function splitFirm(n) { // max. 50 Zeichen je Feld: Rest in den Namenszusatz (z. B. „… für Materialien und Energie GmbH“)
+    n = String(n || '').trim(); if (n.length <= 50) return [n, ''];
+    let i = n.search(/\s(für|fuer|der|des|und)\s/i); if (i < 8 || i > 50) i = n.lastIndexOf(' ', 50);
+    return [n.slice(0, i).trim(), n.slice(i).trim()];
+  }
+  const pdfAddr = a => { if (!a) return a; const [n1, n4] = splitFirm(a.name1); return Object.assign({}, a, { name1: n1 }, n4 && !a.name4 ? { name4: n4 } : {}); };
   function addrForm(el, a = {}) {
     const f = k => AF.find(x => x[0] === k);
-    const inp = k => { const [key, l, max] = f(k); return `<div${key === 'address2' || key === 'postalCode' ? ' class="s"' : ''}><label>${l}</label><input data-k="${key}" data-max="${max}" value="${esc(a[key] || '')}"></div>`; };
+    const val = k => k === 'email' ? (a.email || ((a.options || []).find(o => o.typeId == 5) || {}).value || '') : (a[k] || '');
+    const inp = k => { const [key, l, max] = f(k); return `<div${key === 'address2' || key === 'postalCode' ? ' class="s"' : ''}><label>${l}</label><input data-k="${key}" data-max="${max}" value="${esc(val(key))}"${key === 'email' ? ' type="email"' : ''}></div>`; };
     el.innerHTML = `<div class="row">${inp('name1')}</div><div class="row">${inp('name2')}${inp('name3')}</div><div class="row">${inp('address1')}${inp('address2')}</div><div class="row">${inp('address3')}${inp('name4')}</div><div class="row">${inp('postalCode')}${inp('town')}<div><label>Land</label><select data-k="countryId">${ctryOpts(a.countryId || 1)}</select></div></div><div class="row"><div><label>${esc(el.dataset.mlabel || 'E-Mail')}</label><input data-k="email" type="email" value="${esc(a.email || ((a.options || []).find(o => o.typeId == 5) || {}).value || '')}"></div></div>`;
     el.querySelectorAll('input[data-max]').forEach(i => i.oninput = () => i.classList.toggle('bad', i.value.length > +i.dataset.max));
   }
@@ -1029,7 +1036,7 @@
     const goodRef = s => !!s && (s.match(/\d/g) || []).length >= 4 && !/^\d{1,2}\.\d{1,2}\.\d{2,4}$/.test(s);
     const REFTOK = /^([A-Z0-9][A-Z0-9\-\/.]{3,})/i;
     // ganze Zelle, wenn sie nur aus einer Nummer besteht (auch „FB G -66373- SK“), sonst erstes Wort
-    const tok = t => { t = String(t || '').trim(); if (/^[A-Z0-9][A-Z0-9\-\/. ]{3,29}$/i.test(t) && goodRef(t) && / /.test(t) && !/\d{1,2}\.\d{1,2}\.\d{2,4}/.test(t)) return t.replace(/\s{2,}/g, ' '); return (t.match(REFTOK) || [])[1]; };
+    const tok = t => { t = String(t || '').trim(); const nd = t.match(/^([A-Z0-9][A-Z0-9\-.]{3,})\s*\/\s*(\d{1,2}\.\d{1,2}\.\d{2,4})$/i); if (nd && goodRef(nd[1])) return nd[1] + ' / ' + nd[2]; if (/^[A-Z0-9][A-Z0-9\-\/. ]{3,29}$/i.test(t) && goodRef(t) && / /.test(t) && !/\d{1,2}\.\d{1,2}\.\d{2,4}/.test(t)) return t.replace(/\s{2,}/g, ' '); return (t.match(REFTOK) || [])[1]; };
     for (let i = 0; i < lines.length && !r.ref; i++) {
       for (const sg of lines[i].segs) {
         const head = /^(auftrag|bestellung|order|purchase order)\s*:?$/i.test(sg.t);
@@ -1042,7 +1049,7 @@
         if (goodRef(t1)) { r.ref = t1.replace(/\/$/, ''); break; }
       }
     }
-    r.invMail = ((text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) || []).map(x => x.toLowerCase()).find(x => /^(rechnung|xrechnung|invoice|eingangsrechnung|rechnungseingang|kreditoren)/.test(x) && !OWN.test(x)) || '');
+    r.invMail = ((text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) || []).map(x => x.toLowerCase().replace(/\.+$/, '')).find(x => /^(rechnung|xrechnung|invoice|eingangsrechnung|rechnungseingang|kreditoren)/.test(x) && !OWN.test(x)) || '');
     const lw = text.match(/leitweg[-\s]?id\s*[:.]?\s*(\d{2,12}(?:\s?-\s?[0-9A-Z]{1,30})?\s?-\s?\d{2})\b/i); r.leitweg = lw ? lw[1].replace(/\s/g, '') : '';
     const om = text.match(/angebot(?:s)?[-\s]?(?:nr\.?|nummer)?\s*[.:#]?\s*(\d{5,6})/i); if (om) r.offer = Number(om[1]);
     const km = text.match(/unsere\s+kunden(?:nummer|nr\.?)\s*(?:bei\s+ihnen)?\s*[.:]?\s*(\d{2,6})\b/i); if (km) r.custNo = Number(km[1]);
@@ -1168,7 +1175,22 @@
         log.push(`✔ Kunde gefunden (${esc(how)}): <b>${esc(CUST.name)}</b> · Kunde ${found.id}`);
         if (r.bill) {
           const hb = (CUST.bills || []).find(a => sameAdr(a, r.bill));
-          if (hb) { if (hb.id !== CUST.billId) { CUST.billId = hb.id; CUST.bill = hb; addrForm($('#a-bill'), hb); billSelect(); } log.push('✔ Rechnungsadresse: hinterlegte Adresse passend zur PDF gewählt'); }
+          if (hb) {
+            if (hb.id !== CUST.billId) { CUST.billId = hb.id; CUST.bill = hb; addrForm($('#a-bill'), hb); billSelect(); }
+            log.push('✔ Rechnungsadresse: hinterlegte Adresse passend zur PDF gewählt');
+            // Name/Firma so wie in der PDF (z. B. mit „GmbH“), Rechnungs-Mail aus der PDF – wird beim Erstellen am Kunden gespeichert
+            const pb = pdfAddr(r.bill), cur = readAddr($('#a-bill')), nm = x => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
+            const nameDiff = ['name1', 'name4'].some(k => pb[k] && nm(pb[k]) !== nm(cur[k])) || (pb.name2 || pb.name3) && (nm(pb.name2) !== nm(cur.name2) || nm(pb.name3) !== nm(cur.name3));
+            const mailDiff = r.invMail && nm(r.invMail) !== nm(cur.email);
+            if (nameDiff || mailDiff) {
+              const nb = Object.assign({}, cur);
+              if (nameDiff) ['name1', 'name2', 'name3', 'name4'].forEach(k => nb[k] = pb[k] || '');
+              if (mailDiff) nb.email = r.invMail;
+              addrForm($('#a-bill'), nb);
+              if (nameDiff) log.push(`✔ Firmenname wie in der PDF: <b>${esc([pb.name1, pb.name4, pb.name2, pb.name3].filter(Boolean).join(' '))}</b> (bisher: ${esc([cur.name1, cur.name4, cur.name2, cur.name3].filter(Boolean).join(' '))}) – wird beim Erstellen am Kunden gespeichert`);
+              if (mailDiff) log.push(`✔ Rechnungs-E-Mail aus der PDF: <b>${esc(r.invMail)}</b>${cur.email ? ` (bisher: ${esc(cur.email)})` : ''}`);
+            }
+          }
           else log.push(`⚠ Rechnungsadresse aus der PDF (<b>${esc([r.bill.address1, r.bill.address2].join(' ') + ', ' + r.bill.postalCode + ' ' + r.bill.town)}</b>) ist beim Kunden nicht hinterlegt – bitte prüfen`);
           // Lieferadressen-Liste neu (ohne aktuelle Rechnungsadresse)
           CUST.ships = (CUST.shipsAll || CUST.ships || []);
@@ -1182,8 +1204,8 @@
       } else {
         root.querySelector('#c-kunde .tabs button[data-m=new]').click();
         const b = r.bill || r.ship || {};
-        $('#n-firma').value = b.name1 || ''; $('#n-vn').value = b.name2 || ''; $('#n-nn').value = b.name3 || ''; $('#n-mail').value = r.emails[0] || ''; $('#n-vat').value = r.vat || '';
-        addrForm($('#a-bill'), Object.assign({ email: r.emails[0] || '' }, b));
+        $('#n-firma').value = splitFirm(b.name1)[0]; $('#n-vn').value = b.name2 || ''; $('#n-nn').value = b.name3 || ''; $('#n-mail').value = r.emails[0] || ''; $('#n-vat').value = r.vat || '';
+        addrForm($('#a-bill'), Object.assign({ email: r.invMail || r.emails[0] || '' }, pdfAddr(b)));
         if (r.ship && r.bill && (r.ship.postalCode !== r.bill.postalCode || r.ship.address1 !== r.bill.address1 || (r.ship.name3 || r.ship.address3) && !(r.bill.name3 || r.bill.address3))) { $('#a-same').checked = false; $('#a-same').onchange(); addrForm($('#a-ship'), r.ship); }
         log.push('⚠ Kunde nicht in Plenty gefunden → <b>Neuer Kunde</b> vorausgefüllt – bitte Daten prüfen' + (r.emails[0] ? '' : ' (keine E-Mail in der PDF)'));
         if (similar) log.push(`ℹ Ähnlicher Kunde: <b>${esc(((similar.c.firstName || '') + ' ' + (similar.c.lastName || '')).trim())}</b> · Kunde ${similar.c.id} (Firma „${esc(similar.n)}“, aber andere Adresse) – falls derselbe Kunde, oben unter „Kunde suchen“ wählen`);
@@ -1204,7 +1226,7 @@
       if (r.offer && OFFERS.some(o => o.id === r.offer)) { OFFER_SRC = r.offer; offerBanner(); }
       if (r.ref) { $('#f-ref').value = r.ref; log.push('✔ Bestellnummer des Kunden: <b>' + esc(r.ref) + '</b>'); }
       if (r.leitweg) { const n = $('#f-note'); if (!n.value.includes(r.leitweg)) n.value = (n.value ? n.value + '\n' : '') + 'Leitweg-ID: ' + r.leitweg; log.push('⚠ <b>Leitweg-ID ' + esc(r.leitweg) + '</b> (öffentlicher Auftraggeber – Rechnung als XRechnung mit dieser ID) – in die Notiz übernommen'); }
-      if (r.invMail) log.push('ℹ Rechnungen per E-Mail an: <b>' + esc(r.invMail) + '</b>');
+      if (r.invMail && !found) log.push('✔ Rechnungen per E-Mail an: <b>' + esc(r.invMail) + '</b> (in der Rechnungsadresse eingetragen)');
       if (lines.ocr) log.push(`ℹ ${lines.ocr === 1 ? 'Seite war' : lines.ocr + ' Seiten waren'} eingescannt → per Texterkennung gelesen – <b>bitte Mengen und Preise besonders prüfen</b>`);
       $('#f-type').value = '1'; $('#f-type').dispatchEvent(new Event('change'));
       box.innerHTML = `<b>📄 ${esc(file.name)} eingelesen</b> – bitte alles prüfen, dann unten „Auftrag erstellen“.<br>${log.join('<br>')}<details style="margin-top:6px"><summary>Text der PDF anzeigen</summary><pre style="white-space:pre-wrap;font-size:11px;max-height:260px;overflow:auto">${esc(lines.map(l => l.txt).join('\n'))}</pre></details>`;
