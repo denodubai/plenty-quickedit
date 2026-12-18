@@ -67,6 +67,9 @@
 #ks button.doc.busy{background:#d6a100}#ks button.doc.err{background:#c00000}#ks button.doc.has{background:#2e9a6b}
 #ks .nodoc{display:inline-block;padding:0 8px;color:#aab}
 #ks .chip{display:inline-block;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;background:#e6ecef;color:#24475a}
+#ks .chip.ok{background:#d8f0e3;color:#1d6b4a}
+#ks tr.acc>td{opacity:.6}
+#ks tr.acc>td:first-child{opacity:1}
 #ks .chip.e{background:#5b3fa8;color:#fff}
 #ks .modal{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:10}
 #ks .modal .box{background:#fff;border-radius:8px;width:min(1000px,94vw);height:92vh;display:flex;flex-direction:column;padding:12px 16px}
@@ -117,7 +120,7 @@
   $('#s-time').addEventListener('change', () => { const c = $('#s-time').value === 'c'; $('#s-cust').style.display = $('#s-cust2').style.display = c ? '' : 'none'; if (c && !$('#s-from').value) { const n = new Date(), a = new Date(n.getFullYear(), n.getMonth() - 1, 1), b = new Date(n.getFullYear(), n.getMonth(), 0); $('#s-from').value = isoDay(a); $('#s-to').value = isoDay(b); } });
 
   /* ---------- Suche ---------- */
-  const W = 'with[]=addresses&with[]=amounts&with[]=shippingPackages';
+  const W = 'with[]=addresses&with[]=amounts&with[]=shippingPackages&with[]=orderReferences';
   // Zeitraum-Liste parallel laden und 5 Minuten merken → Filter wechseln geht dann sofort
   const CACHE = {};
   async function ordersPaged(q, max, info) {
@@ -177,6 +180,7 @@
       const ch = $('#s-ch').value, pay = $('#s-pay').value, st = $('#s-st').value;
       list = list.filter(o => (!ch || chOf(Number(o.referrerId)) === ch) && (!pay || String(prop(o, 3)) === pay) && (!st || String(o.statusId) === st));
       list.sort((a, b) => b.id - a.id);
+      await markAccepted(list);
       ROWS = list;
       render(list, Math.round(performance.now() - t0), textHit);
     } catch (e) { $('#s-info').innerHTML = '<span class="err">✖ ' + esc(e.message) + '</span>'; }
@@ -184,6 +188,16 @@
   }
   const prop = (o, t) => ((o.properties || []).find(p => p.typeId == t) || {}).value;
   let ROWS = [];
+  // Angebote, aus denen schon ein Auftrag gemacht wurde (Auftrag hat das Angebot als „parent“) → als angenommen kennzeichnen
+  const ACC = {}, FROM = {};
+  const parentOf = o => ((o.orderReferences || []).find(r => r.referenceType === 'parent') || {}).referenceOrderId;
+  const contactOf = o => ((o.relations || []).find(r => r.referenceType === 'contact' && r.relation === 'receiver') || {}).referenceId;
+  async function markAccepted(list) {
+    list.forEach(o => { const p = parentOf(o); if (p && o.typeId !== 7) { ACC[p] = ACC[p] || o.id; FROM[o.id] = p; } });
+    const open = list.filter(o => o.typeId === 7 && !ACC[o.id]);
+    const cs = [...new Set(open.map(contactOf).filter(Boolean))].slice(0, 20);
+    await Promise.all(cs.map(c => api(`/rest/orders?contactId=${c}&orderType=1&with[]=orderReferences&itemsPerPage=100`).then(j => (j.entries || []).forEach(o => { const p = parentOf(o); if (p) { ACC[p] = ACC[p] || o.id; FROM[o.id] = p; } })).catch(() => {})));
+  }
   function render(list, ms, textHit) {
     const days = timeLabel();
     $('#s-info').textContent = `${list.length} Auftr${list.length === 1 ? 'ag' : 'äge'} gefunden · Zeitraum: ${days} · ${(ms / 1000).toFixed(1)} s` + (!textHit && !/^m/.test($('#s-time').value) && (Number($('#s-time').value) < 0 || Number($('#s-time').value) > 90) ? ' · bei langem Zeitraum nur die neuesten 3000 Aufträge durchsucht – für ältere bitte Name/Nummer eingeben' : '');
@@ -231,9 +245,12 @@
     const am = (o.amounts || []).find(x => x.isSystemCurrency) || (o.amounts || [])[0] || {};
     const ref = REF[Number(o.referrerId)] || ('Herkunft ' + o.referrerId);
     const mp = /amazon|otto/i.test(ref);
-    const typ = o.typeId === 7 ? '<span class="chip">Angebot</span> ' : o.typeId === 4 ? '<span class="chip">Gutschrift</span> ' : o.typeId === 3 ? '<span class="chip">Retoure</span> ' : '';
-    return `<tr data-id="${o.id}">
-      <td class="nw"><button class="exp" title="Artikel anzeigen">▸</button>${typ}<a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener">${o.id}</a></td>
+    const acc = o.typeId === 7 && ACC[o.id];
+    const typ = acc ? `<span class="chip ok" title="Aus diesem Angebot wurde Auftrag ${ACC[o.id]} erstellt">Angebot ✔ angenommen</span> ` : o.typeId === 7 ? '<span class="chip">Angebot</span> ' : o.typeId === 4 ? '<span class="chip">Gutschrift</span> ' : o.typeId === 3 ? '<span class="chip">Retoure</span> ' : '';
+    const link = id => `<a href="/plenty/terra/order/order-ui/${id}" target="_blank" rel="noopener">${id}</a>`;
+    const sub = acc ? `<div class="sm">→ Auftrag ${link(ACC[o.id])}</div>` : FROM[o.id] ? `<div class="sm">aus Angebot ${link(FROM[o.id])}</div>` : '';
+    return `<tr data-id="${o.id}"${acc ? ' class="acc"' : ''}>
+      <td class="nw"><button class="exp" title="Artikel anzeigen">▸</button>${typ}<a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener">${o.id}</a>${sub}</td>
       <td class="nw">${deDate(o.createdAt)}<div class="sm">${(o.createdAt || '').slice(11, 16)}</div></td>
       <td class="nw">${esc(ref)}</td>
       <td><b>${esc(comp || pers || '–')}</b>${comp && pers ? '<div class="sm">' + esc(pers) + '</div>' : ''}<div class="sm">${esc([rel.postalCode, dec(rel.town || '')].filter(Boolean).join(' '))}${mail ? ' · ' + esc(mail) : ''}</div></td>
