@@ -776,12 +776,15 @@ td.n{font-size:12px}td.a,th.a{width:58px;text-align:center;font-size:12px;color:
   $('#ko-none').onclick = () => { SEL.clear(); render(); };
   // Neu laden = Zwischenspeicher (Versand-/Zahlungsarten, Artikelgruppen, Notizen) leeren und alles frisch holen
   // Versand-Pool: Plenty-Prozess „Versand“ (Automatisierung → Prozesse) in eigenem Browser-Tab öffnen und dort auf „Start“ klicken
-  let POOL_ID = null;
+  let POOL_ID = null, POOL_W = null;
   $('#ko-pool').onclick = async () => {
     const n = (SHOWN[5] || ORDERS.filter(o => o.statusId == 5)).length;
     if (!confirm(`Versand-Pool jetzt starten?\n\n${n} Auftr${n === 1 ? 'ag' : 'äge'} in „Freigabe Versand“ werden von Plenty abgearbeitet (Lieferschein, DHL-Label, Status).`)) return;
     if (POOL_ID == null) { try { const l = await api('/rest/processes'); const p = (Array.isArray(l) ? l : l.entries || []).find(x => /^\s*versand\s*$/i.test(x.name || '')); POOL_ID = p ? p.id : 3; } catch (e) { POOL_ID = 3; } }
-    const w = window.open('/plenty/terra/automation/processes/execution/' + POOL_ID, 'keycoonPool');
+    // Tab schon offen? Dann nicht neu laden (ein laufender Pool würde sonst abgebrochen), nur nach vorne holen und dort Start drücken
+    const reuse = POOL_W && !POOL_W.closed && (() => { try { return /automation\/processes\/execution/.test(POOL_W.location.pathname); } catch (e) { return false; } })();
+    const w = reuse ? POOL_W : window.open('/plenty/terra/automation/processes/execution/' + POOL_ID, 'keycoonPool');
+    POOL_W = w; if (reuse) w.focus();
     if (!w) return alert('Popup blockiert – bitte Popups für Plenty erlauben.');
     // „Start“ im Prozess-Fenster suchen und klicken (max. 40 Sek.); klappt das nicht, bitte dort selbst auf „Start“ drücken
     const docs = d => { const out = [d]; try { d.querySelectorAll('iframe').forEach(f => { try { if (f.contentDocument) out.push(...docs(f.contentDocument)); } catch (e) {} }); } catch (e) {} return out; };
@@ -793,7 +796,7 @@ td.n{font-size:12px}td.a,th.a{width:58px;text-align:center;font-size:12px;color:
       if (hits.length === 1) { hits[0].click(); return; }
       setTimeout(tick, 1000);
     };
-    setTimeout(tick, 3000);
+    setTimeout(tick, reuse ? 300 : 3000);
   };
   $('#ko-auto').onclick = async () => { if (BUSY) return; (SEL.size ? [...SEL] : []).forEach(id => delete MANUAL[id]); saveManual(); ORDERS.forEach(o => o._auto = decideShip(o)); await autoShip(); render(); };
   $('#ko-reload').onclick = () => { if (BUSY) return stat('⏳ Erst warten, bis das Verschieben fertig ist.'); ['koMeta', 'koVG2', 'koVG3', 'koNotes'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} }); location.reload(); };
