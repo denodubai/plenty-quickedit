@@ -32,7 +32,15 @@
     { id: 5.1, name: 'B2B-Aufträge Adresse kontrollieren', color: '#d68a00' },
     { id: 4, name: 'In Versandvorbereitung', color: '#2e7d9a' },
     { id: 6.1, name: 'Fehler im Prozess', color: '#c00000' },
+    { id: 3.2, name: '⏸ Zurückgestellt – Versand erst später', color: '#6b7a86' },
   ];
+  // Zurückstellen: Status 3.2 „In Warteposition“ + interne Notiz „⏸ Versand ab TT.MM.JJJJ … · vorher Status X“ (für alle sichtbar, auch in Plenty)
+  // Auftragsart (Plenty typeId) – alles außer normalem Auftrag sichtbar kennzeichnen, z. B. Gewährleistung (0 €)
+  const OTYPE = { 2: 'Lieferauftrag', 3: 'Retoure', 4: 'Gutschrift', 5: 'Gewährleistung', 6: 'Reparatur', 7: 'Angebot', 8: 'Vorbestellung' };
+  const parentId = o => ((o.orderReferences || []).find(r => r.referenceType === 'parent') || {}).referenceOrderId;
+  const typeHtml = o => OTYPE[o.typeId] ? `<div class="otype t${o.typeId}">${o.typeId == 5 ? '🛠 ' : ''}${OTYPE[o.typeId]}${parentId(o) ? ` zu <a href="/plenty/terra/order/order-ui/${parentId(o)}" target="_blank" rel="noopener">${parentId(o)}</a>` : ''}</div>` : '';
+  const HOLD_ST = 3.2, HOLD_RE = /⏸\s*Versand ab (\d{1,2})\.(\d{1,2})\.(\d{4})(?:[^·]*)?(?:·\s*vorher Status ([\d.]+))?/;
+  const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   // Produktgruppe aus Eigenschaft 37 (Kaufland.at-Kategorie)
   const GROUPS = { 41: 'Feuerfeste Unterlagen', 40: 'Drucker Filamente', 32: 'Dokumententaschen', 75: 'Schilder',
     39: 'Erste Hilfe', 38: 'Schreibtischunterlagen', 43: 'Löschdecke', 31: 'Versandtaschen', 46: 'Stromkabel' };
@@ -57,6 +65,13 @@
 #ko header input[type=text]{padding:5px 8px;border-radius:4px;border:0;width:220px}
 #ko button{padding:6px 11px;border:0;border-radius:4px;background:#2e7d9a;color:#fff;cursor:pointer;font:inherit}
 #ko button.sec{background:#45606d}
+#ko button.hold{background:#6b7a86}
+#ko .sm{font-size:12px;color:#555}
+#ko .otype{display:inline-block;margin-top:3px;background:#efe3ff;color:#4b2a8a;border-radius:4px;padding:2px 7px;font-weight:800;font-size:12px;white-space:nowrap}
+#ko .otype a{color:#4b2a8a;text-decoration:underline}
+#ko .otype.t5{background:#ffe6cc;color:#8a3d00}#ko .otype.t5 a{color:#8a3d00}
+#ko .holdb{display:inline-block;margin-top:3px;background:#6b7a86;color:#fff;border-radius:4px;padding:2px 7px;font-weight:800;font-size:12px;white-space:nowrap}
+#ko .relb{display:inline-block;margin-top:3px;background:#ffe08a;color:#5a3d00;border-radius:4px;padding:2px 7px;font-weight:800;font-size:12px;white-space:nowrap}
 #ko #ko-pool{position:absolute;right:12px;bottom:12px;background:#2e9a6b;color:#fff;font-weight:800;font-size:13px;padding:8px 18px;border-radius:6px;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 #ko #ko-pool:hover{background:#25835a}
 #ko button.mv5{background:#2e9a6b}#ko button.mv51{background:#d68a00}#ko button.mv4{background:#2e7d9a}
@@ -138,6 +153,7 @@
   <button class="mv4" data-to="4" data-l="Versandvorbereitung">Versandvorbereitung</button>
   <button class="mv5" data-to="5" data-l="Freigabe Versand">Freigabe Versand</button>
   <button class="mv51" data-to="5.1" data-l="B2B prüfen">B2B prüfen</button>
+  <button class="hold" id="ko-hold" title="Markierte Aufträge zurückstellen: Versand erst ab einem Datum (z. B. Kunde hat Betriebsferien)">⏸ Zurückstellen</button>
   <span class="sep">Versand:</span><span id="ko-shipbtns"></span>
   <span style="margin-left:auto;display:flex;gap:6px">
    <button class="sec" id="ko-auto" title="Von-Hand-Markierungen der markierten Aufträge löschen und Versand-Automatik neu anwenden">🤖 Automatik anwenden</button>
@@ -189,8 +205,8 @@
   async function load() {
     info('Lade Aufträge …'); SEL.clear();
     if (!Object.keys(VGROUP).length) { try { const c = JSON.parse(localStorage.koVG3 || 'null'); if (c && Date.now() - c.t < 432e5) { Object.assign(VGROUP, c.m); Object.assign(VNUM, c.n || {}); Object.assign(VDIM, c.d || {}); } } catch (e) {} }
-    const [, os] = await Promise.all([loadMeta(), pages('/rest/orders?statusFrom=4&statusTo=6.1&itemsPerPage=250&with[]=addresses')]);
-    ORDERS = os;
+    const [, os, held] = await Promise.all([loadMeta(), pages('/rest/orders?statusFrom=4&statusTo=6.1&itemsPerPage=250&with[]=addresses&with[]=orderReferences'), pages('/rest/orders?statusFrom=3.2&statusTo=3.2&itemsPerPage=250&with[]=addresses&with[]=orderReferences').catch(() => [])]);
+    ORDERS = [...os, ...held.filter(o => o.statusId == HOLD_ST)];
     ORDERS = ORDERS.filter(o => BLOCKS.some(b => b.id == o.statusId));
     await loadGroups([...new Set(ORDERS.flatMap(o => o.orderItems.map(i => i.itemVariationId).filter(x => x > 0)))]);
     ORDERS.forEach(o => {
@@ -211,7 +227,7 @@
     });
     ORDERS.forEach(o => o._auto = decideShip(o));
     buildChips(); buildShipBtns(); render(); count();
-    loadNotes(); stripPO().then(autoShip);
+    loadNotes(); loadHolds().then(() => stripPO()).then(autoShip);
     info(`${ORDERS.length} Aufträge · Stand ${new Date().toLocaleTimeString().slice(0, 5)}`);
   }
 
@@ -466,6 +482,55 @@ td.n{font-size:12px}td.a,th.a{width:58px;text-align:center;font-size:12px;color:
     if (!w) return alert('Popup wurde blockiert – bitte Popups für Plenty erlauben.');
     w.document.open(); w.document.write(html); w.document.close();
   }
+  // Zurückgestellte Aufträge: Datum aus der Notiz lesen; ist das Datum erreicht → automatisch zurück in den alten Block
+  async function loadHolds() {
+    const hs = ORDERS.filter(o => o.statusId == HOLD_ST);
+    if (!hs.length) return;
+    await Promise.all(hs.map(async o => {
+      try {
+        const j = await api('/rest/comments/order/' + o.id); const list = (Array.isArray(j) ? j : j.entries || []).sort((a, b) => b.id - a.id);
+        const c = list.find(c => HOLD_RE.test(String(c.text || '').replace(/<[^>]+>/g, ' ')));
+        if (c) { const m = String(c.text).replace(/<[^>]+>/g, ' ').match(HOLD_RE); o._hold = { iso: `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`, d: `${m[1].padStart(2, '0')}.${m[2].padStart(2, '0')}.${m[3]}`, prev: Number(m[4]) || 5, text: String(c.text).replace(/<[^>]+>/g, ' ').trim() }; }
+      } catch (e) {}
+    }));
+    const today = ymd(new Date());
+    const due = hs.filter(o => o._hold && o._hold.iso <= today);
+    for (const o of due) {
+      try {
+        const to = [4, 5, 5.1].includes(o._hold.prev) ? o._hold.prev : 5;
+        await api('/rest/orders/' + o.id, { method: 'PUT', body: JSON.stringify({ statusId: to }) });
+        o.statusId = to; o._released = o._hold.d;
+        await addNote(o.id, `▶ Zurückstellung beendet (Versand ab ${o._hold.d}) – automatisch wieder freigegeben`);
+      } catch (e) {}
+    }
+    render();
+    if (due.length) stat(`▶ ${due.length} zurückgestellte${due.length === 1 ? 'r Auftrag' : ' Aufträge'} ist wieder freigegeben (Datum erreicht): ${due.map(o => o.id).join(', ')}`);
+  }
+  let ME = null;
+  async function addNote(id, text) { if (!ME) ME = await api('/rest/users/me'); return api('/rest/comments', { method: 'POST', body: JSON.stringify({ referenceType: 'order', referenceValue: id, text, isVisibleForContact: false, userId: ME.id }) }); }
+  async function holdOrders() {
+    const ids = [...SEL]; if (!ids.length) return stat('Bitte erst Aufträge markieren.');
+    const def = new Date(); def.setDate(def.getDate() + 14);
+    const inp = prompt(`Versand erst ab welchem Datum? (TT.MM.JJJJ)\n\n${ids.length} markierte${ids.length === 1 ? 'r Auftrag' : ' Aufträge'}: ${ids.join(', ')}`, '04.01.' + (new Date().getFullYear() + 1));
+    if (inp == null) return;
+    const m = inp.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4})$/); if (!m) return alert('Datum bitte als TT.MM.JJJJ eingeben, z. B. 04.01.2027');
+    const y = m[3].length === 2 ? '20' + m[3] : m[3], d = `${m[1].padStart(2, '0')}.${m[2].padStart(2, '0')}.${y}`, iso = `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    if (iso <= ymd(new Date())) return alert('Das Datum muss in der Zukunft liegen.');
+    const why = prompt('Grund (optional, steht in der Notiz):', 'Kundenwunsch – Lager beim Kunden geschlossen');
+    if (why == null) return;
+    setBusy(true, 'Stelle zurück'); let ok = 0; const errs = [];
+    for (const id of ids) {
+      const o = ORDERS.find(x => x.id == id); if (!o) continue;
+      const prev = o.statusId == HOLD_ST ? (o._hold && o._hold.prev) || 5 : o.statusId;
+      try {
+        await addNote(id, `⏸ Versand ab ${d}${why.trim() ? ' – ' + why.trim() : ''} · vorher Status ${prev}`);
+        if (o.statusId != HOLD_ST) await api('/rest/orders/' + id, { method: 'PUT', body: JSON.stringify({ statusId: HOLD_ST }) });
+        o.statusId = HOLD_ST; o._hold = { iso, d, prev, text: why }; ok++;
+      } catch (e) { errs.push(id + ': ' + e.message); }
+    }
+    SEL.clear(); setBusy(false); buildChips(); render();
+    stat(`⏸ ${ok} zurückgestellt bis ${d}` + (errs.length ? ` · ✖ ${errs.join(' | ')}` : ''));
+  }
   let SHOWN = {}; // je Block die gerade angezeigten Aufträge (für die Pickliste)
   function render() {
     const q = $('#ko-q').value.trim().toLowerCase();
@@ -484,13 +549,13 @@ td.n{font-size:12px}td.a,th.a{width:58px;text-align:center;font-size:12px;color:
           const grs = ORDER.filter(g => os.some(o => o._grp === g));
           body = `<table><thead><tr><th style="width:22px"><input type="checkbox" class="chk" data-all="${b.id}"></th><th>Auftrag</th><th>Extern</th><th>Lieferadresse</th><th>Betrag</th><th>Herkunft</th><th>Versand</th><th title="Rechnung / Lieferschein">Druck</th><th>Artikel</th></tr></thead><tbody>` +
             grs.map(g => {
-              const list = os.filter(o => o._grp === g).sort((a, c) => String(a._date).localeCompare(String(c._date)));
+              const list = os.filter(o => o._grp === g).sort((a, c) => b.id == HOLD_ST ? String((a._hold || {}).iso || '9').localeCompare(String((c._hold || {}).iso || '9')) : String(a._date).localeCompare(String(c._date)));
               return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="8">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
                 list.map(o => `<tr class="o${SEL.has(o.id) ? ' sel' : ''}${o._err.e.length ? ' bad' : ''}" data-id="${o.id}"><td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>
-                  <td class="nw"><a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener" title="Auftrag in Plenty öffnen">${o.id}</a></td>
+                  <td class="nw"><a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener" title="Auftrag in Plenty öffnen">${o.id}</a>${typeHtml(o)}${o._hold && o.statusId == HOLD_ST ? `<div class="holdb" title="${esc(o._hold.text || '')}">⏸ Versand ab ${esc(o._hold.d)}</div>` : o.statusId == HOLD_ST ? '<div class="holdb">⏸ ohne Datum</div>' : ''}${o._released ? `<div class="relb">▶ wieder freigegeben (war bis ${esc(o._released)})</div>` : ''}</td>
                   <td class="nw">${extCell(o)}</td>
                   <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}${o._po ? `<div class="po" title="PO-Nummer stand in der Lieferadresse – Amazon druckt sie auf die Rechnung">✂ PO entfernt: ${esc(o._po)}</div>` : ''}<div style="font-weight:600">${esc(o._name)}</div><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}${noteHtml(o)}</td>
-                  <td class="r">${eur(o._sum)}</td>
+                  <td class="r">${OTYPE[o.typeId] && !Number(o._sum) ? `<span class="sm" title="${OTYPE[o.typeId]} – ohne Berechnung">${OTYPE[o.typeId]}<br>0,00 €</span>` : eur(o._sum)}</td>
                   <td class="nw">${esc(o._ref)}${o._invoice ? '<div class="red">Rechnung</div>' : ''}</td>
                   <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select>${autoHtml(o)}</td>
                   <td class="nw">${/amazon|otto/i.test(o._ref) ? '<span class="nodoc" title="Rechnung erstellt der Marktplatz">–</span>' : '<button class="doc" data-doc="invoice" title="Rechnung öffnen/erstellen">R</button>'}<button class="doc" data-doc="delivery_note" title="Lieferschein öffnen/erstellen">L</button></td>
@@ -506,7 +571,7 @@ td.n{font-size:12px}td.a,th.a{width:58px;text-align:center;font-size:12px;color:
 
   function count() {
     $('#ko-n').textContent = SEL.size;
-    root.querySelectorAll('header button[data-to],#ko-shipbtns button').forEach(b => b.disabled = !SEL.size);
+    root.querySelectorAll('header button[data-to],#ko-hold,#ko-shipbtns button').forEach(b => b.disabled = !SEL.size);
   }
   function wire() {
     const rows = [...root.querySelectorAll('tr.o')];
@@ -798,6 +863,7 @@ td.n{font-size:12px}td.a,th.a{width:58px;text-align:center;font-size:12px;color:
     };
     setTimeout(tick, reuse ? 300 : 3000);
   };
+  $('#ko-hold').onclick = () => { if (!BUSY) holdOrders().catch(e => { setBusy(false); stat('✖ ' + e.message); }); };
   $('#ko-auto').onclick = async () => { if (BUSY) return; (SEL.size ? [...SEL] : []).forEach(id => delete MANUAL[id]); saveManual(); ORDERS.forEach(o => o._auto = decideShip(o)); await autoShip(); render(); };
   $('#ko-reload').onclick = () => { if (BUSY) return stat('⏳ Erst warten, bis das Verschieben fertig ist.'); ['koMeta', 'koVG2', 'koVG3', 'koNotes'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} }); location.reload(); };
   let tmr; $('#ko-q').oninput = () => { clearTimeout(tmr); tmr = setTimeout(render, 250); };

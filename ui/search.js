@@ -71,6 +71,8 @@
 #ks .nodoc{display:inline-block;padding:0 8px;color:#aab}
 #ks .chip{display:inline-block;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;background:#e6ecef;color:#24475a}
 #ks .chip.ok{background:#d8f0e3;color:#1d6b4a}
+#ks .chip.gw{background:#ffe6cc;color:#8a3d00}
+#ks tr .hold{background:#6b7a86;color:#fff}
 #ks tr.acc>td{opacity:.6}
 #ks tr.acc>td:first-child{opacity:1}
 #ks .chip.e{background:#5b3fa8;color:#fff}
@@ -268,9 +270,10 @@
     const ref = REF[Number(o.referrerId)] || ('Herkunft ' + o.referrerId);
     const mp = /amazon|otto/i.test(ref);
     const acc = o.typeId === 7 && ACC[o.id];
-    const typ = acc ? `<span class="chip ok" title="Aus diesem Angebot wurde Auftrag ${ACC[o.id]} erstellt">Angebot ✔ angenommen</span> ` : o.typeId === 7 ? '<span class="chip">Angebot</span> ' : o.typeId === 4 ? '<span class="chip">Gutschrift</span> ' : o.typeId === 3 ? '<span class="chip">Retoure</span> ' : '';
+    const held = Number(o.statusId) === 3.2 ? '<span class="chip hold" title="Zurückgestellt – Versand erst später (siehe Notiz)">⏸ zurückgestellt</span> ' : '';
+    const typ = held + (acc ? `<span class="chip ok" title="Aus diesem Angebot wurde Auftrag ${ACC[o.id]} erstellt">Angebot ✔ angenommen</span> ` : o.typeId === 7 ? '<span class="chip">Angebot</span> ' : o.typeId === 4 ? '<span class="chip">Gutschrift</span> ' : o.typeId === 3 ? '<span class="chip">Retoure</span> ' : o.typeId === 5 ? '<span class="chip gw">🛠 Gewährleistung</span> ' : o.typeId === 6 ? '<span class="chip">Reparatur</span> ' : o.typeId === 2 ? '<span class="chip">Lieferauftrag</span> ' : o.typeId === 8 ? '<span class="chip">Vorbestellung</span> ' : '');
     const link = id => `<a href="/plenty/terra/order/order-ui/${id}" target="_blank" rel="noopener">${id}</a>`;
-    const sub = acc ? `<div class="sm">→ Auftrag ${link(ACC[o.id])}</div>` : FROM[o.id] ? `<div class="sm">aus Angebot ${link(FROM[o.id])}</div>` : '';
+    const sub = acc ? `<div class="sm">→ Auftrag ${link(ACC[o.id])}</div>` : FROM[o.id] ? `<div class="sm">${o.typeId === 1 ? 'aus Angebot' : 'zu Auftrag'} ${link(FROM[o.id])}</div>` : '';
     return `<tr data-id="${o.id}"${acc ? ' class="acc"' : ''}>
       <td class="nw"><button class="exp" title="Artikel anzeigen">▸</button>${typ}<a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener">${o.id}</a>${sub}</td>
       <td class="nw">${deDate(o.createdAt)}<div class="sm">${(o.createdAt || '').slice(11, 16)}</div></td>
