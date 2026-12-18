@@ -57,7 +57,7 @@
 #ko header input[type=text]{padding:5px 8px;border-radius:4px;border:0;width:220px}
 #ko button{padding:6px 11px;border:0;border-radius:4px;background:#2e7d9a;color:#fff;cursor:pointer;font:inherit}
 #ko button.sec{background:#45606d}
-#ko #ko-pool{position:absolute;right:12px;bottom:12px;background:#2e9a6b;color:#fff;font-weight:800;font-size:17px;padding:12px 26px;border-radius:7px;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+#ko #ko-pool{position:absolute;right:12px;bottom:12px;background:#2e9a6b;color:#fff;font-weight:800;font-size:13px;padding:8px 18px;border-radius:6px;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 #ko #ko-pool:hover{background:#25835a}
 #ko button.mv5{background:#2e9a6b}#ko button.mv51{background:#d68a00}#ko button.mv4{background:#2e7d9a}
 #ko button:disabled{opacity:.45;cursor:default}
