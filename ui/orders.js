@@ -45,7 +45,7 @@
 #ko h2 button.pick{margin-left:14px;background:#fff;color:#1d6b4a;border:0;border-radius:5px;padding:3px 12px;font-weight:700;font-size:13px;cursor:pointer;vertical-align:middle}
 #ko h2 button.pick:hover{background:#e6f5ee}
 #ko{position:fixed;inset:0;z-index:2147483000;background:#f4f6f8;font:13px/1.35 -apple-system,Segoe UI,Roboto,sans-serif;color:#1d2a33;display:flex;flex-direction:column}
-#ko header{display:flex;gap:6px;align-items:center;padding:8px 12px;background:#173f52;color:#fff;flex-wrap:wrap}
+#ko header{display:flex;gap:6px;align-items:center;padding:8px 12px;background:#173f52;color:#fff;flex-wrap:wrap;position:relative}
 #ko nav.top{display:flex;gap:4px;padding:6px 12px 0;background:#102a36}
 #ko nav.top a{color:#000;text-decoration:none;padding:7px 18px;border-radius:6px 6px 0 0;font-weight:700;background:#87ceeb}
 #ko nav.top a:hover{background:#b8e3f5;color:#000}
@@ -57,7 +57,7 @@
 #ko header input[type=text]{padding:5px 8px;border-radius:4px;border:0;width:220px}
 #ko button{padding:6px 11px;border:0;border-radius:4px;background:#2e7d9a;color:#fff;cursor:pointer;font:inherit}
 #ko button.sec{background:#45606d}
-#ko #ko-pool{background:#2e9a6b;color:#fff;font-weight:800;padding-left:16px;padding-right:16px}
+#ko #ko-pool{position:absolute;right:12px;bottom:12px;background:#2e9a6b;color:#fff;font-weight:800;font-size:17px;padding:12px 26px;border-radius:7px;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 #ko #ko-pool:hover{background:#25835a}
 #ko button.mv5{background:#2e9a6b}#ko button.mv51{background:#d68a00}#ko button.mv4{background:#2e7d9a}
 #ko button:disabled{opacity:.45;cursor:default}
@@ -140,13 +140,13 @@
   <button class="mv51" data-to="5.1" data-l="B2B prüfen">B2B prüfen</button>
   <span class="sep">Versand:</span><span id="ko-shipbtns"></span>
   <span style="margin-left:auto;display:flex;gap:6px">
-   <button id="ko-pool" title="Plenty-Prozess „Versand“ öffnen und starten – arbeitet alle Aufträge in „Freigabe Versand“ ab (Lieferschein, DHL-Label, Status)">▶ Versand-Pool starten</button>
    <button class="sec" id="ko-auto" title="Von-Hand-Markierungen der markierten Aufträge löschen und Versand-Automatik neu anwenden">🤖 Automatik anwenden</button>
    <button class="sec" id="ko-none">Auswahl leeren</button>
    <button class="sec" id="ko-undo">↶ Rückgängig</button>
    <button class="sec" id="ko-reload" title="Zwischenspeicher leeren und alles neu laden">⟳ Neu laden</button>
   </span>
   <div class="chips" id="ko-chips"></div>
+  <button id="ko-pool" title="Plenty-Prozess „Versand“ öffnen und starten – arbeitet alle Aufträge in „Freigabe Versand“ ab (Lieferschein, DHL-Label, Status)">▶ Versand-Pool starten</button>
   <div class="chips" id="ko-kan"></div>
  </header>
  <div class="wrap" id="ko-wrap"></div>
