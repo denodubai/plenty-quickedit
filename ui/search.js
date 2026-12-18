@@ -41,6 +41,9 @@
 #ks .bar{background:#173f52;color:#fff;padding:10px 12px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
 #ks .bar label{display:block;font-size:11px;color:#a9c3cf;margin-bottom:2px}
 #ks .bar input,#ks .bar select{padding:7px 8px;border:0;border-radius:5px;font:inherit;font-size:14px}
+#ks .bar input.amt{width:105px}
+#ks .ps{display:inline-block;border-radius:4px;padding:1px 7px;font-size:12px;font-weight:700;white-space:nowrap}
+#ks .ps.unpaid{background:#fde2e1;color:#a4231c}#ks .ps.partlyPaid{background:#fff1cc;color:#8a5a00}#ks .ps.fullyPaid{background:#d8f0e3;color:#1d6b4a}#ks .ps.overpaid{background:#e3e9ff;color:#2a3f9e}
 #ks #s-q{width:380px;font-size:15px}
 #ks button{padding:7px 14px;border:0;border-radius:5px;background:#2e7d9a;color:#fff;cursor:pointer;font:inherit;font-weight:600}
 #ks button.go{background:#2e9a6b;font-size:15px;padding:8px 22px}
@@ -89,6 +92,8 @@
   <div><label>Kanal</label><select id="s-ch"><option value="">Alle</option></select></div>
   <div><label>Zahlungsart</label><select id="s-pay"><option value="">Alle</option></select></div>
   <div><label>Status</label><select id="s-st"><option value="">Alle</option></select></div>
+  <div><label>Zahlstatus</label><select id="s-ps"><option value="">Alle</option><option value="unpaid">Offen</option><option value="partlyPaid">Teilweise bezahlt</option><option value="fullyPaid">Bezahlt</option><option value="overpaid">Überzahlt</option></select></div>
+  <div><label>Betrag € von – bis</label><input id="s-a1" class="amt" inputmode="decimal" placeholder="z. B. 575,52" title="Nur „von“ ausgefüllt = genau dieser Betrag (brutto oder netto, ±1 Cent)"> – <input id="s-a2" class="amt" inputmode="decimal" placeholder="leer = genau"></div>
   <button class="go" id="s-go">🔍 Suchen</button><button class="sec" id="s-clr">Leeren</button><button id="s-batch" style="display:none;background:#5b3fa8;margin-left:auto">🖨 Alle Rechnungen als eine PDF</button>
  </div>
  <div class="wrap"><div class="info" id="s-info"></div><div id="s-res"></div></div>
@@ -177,8 +182,17 @@
         list = await ordersPaged((from ? 'createdAtFrom=' + encodeURIComponent(from) : '') + (to ? '&createdAtTo=' + encodeURIComponent(to) : ''), !mon && (days < 0 || days > 90) ? 3000 : 5000, t => $('#s-info').textContent = t);
         if (to) list = list.filter(o => (o.createdAt || '') < to.slice(0, 10));
       }
-      const ch = $('#s-ch').value, pay = $('#s-pay').value, st = $('#s-st').value;
-      list = list.filter(o => (!ch || chOf(Number(o.referrerId)) === ch) && (!pay || String(prop(o, 3)) === pay) && (!st || String(o.statusId) === st));
+      const ch = $('#s-ch').value, pay = $('#s-pay').value, st = $('#s-st').value, ps = $('#s-ps').value;
+      const num = v => { v = String(v || '').trim().replace(/[€\s]/g, ''); if (!v) return null; v = v.includes(',') ? v.replace(/\./g, '').replace(',', '.') : v; const n = Number(v); return isFinite(n) ? n : null; };
+      const a1 = num($('#s-a1').value), a2 = num($('#s-a2').value);
+      const amOk = o => {
+        if (a1 == null && a2 == null) return true;
+        const am = (o.amounts || []).find(x => x.isSystemCurrency) || (o.amounts || [])[0] || {};
+        const g = Number(am.invoiceTotal ?? am.grossTotal) || 0, n = Number(am.netTotal) || 0;
+        if (a1 != null && a2 == null) return Math.abs(g - a1) < 0.011 || Math.abs(n - a1) < 0.011 || Math.abs((Number(am.paidAmount) || 0) - a1) < 0.011;
+        return g >= (a1 ?? -Infinity) - 0.001 && g <= (a2 ?? Infinity) + 0.001;
+      };
+      list = list.filter(o => (!ch || chOf(Number(o.referrerId)) === ch) && (!pay || String(prop(o, 3)) === pay) && (!st || String(o.statusId) === st) && (!ps || String(prop(o, 4)) === ps) && amOk(o));
       list.sort((a, b) => b.id - a.id);
       await markAccepted(list);
       ROWS = list;
@@ -205,7 +219,7 @@
     $('#s-batch').style.display = inv.length ? '' : 'none'; $('#s-batch').textContent = `🖨 ${inv.length} Rechnung${inv.length === 1 ? '' : 'en'} als eine PDF`;
     if (!list.length) { $('#s-res').innerHTML = '<div class="empty">Nichts gefunden. Zeitraum auf „Alle“ stellen oder anders suchen.</div>'; return; }
     const shown = list.slice(0, 500);
-    $('#s-res').innerHTML = `<table><thead><tr><th>Auftrag</th><th>Datum</th><th>Kanal</th><th>Kunde</th><th>Bestell-Nr.</th><th>Sendung</th><th>Zahlungsart</th><th>Status</th><th class="r">Betrag</th><th>Dokumente</th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table>${list.length > 500 ? '<div class="info">… nur die ersten 500 angezeigt – bitte eingrenzen.</div>' : ''}`;
+    $('#s-res').innerHTML = `<table><thead><tr><th>Auftrag</th><th>Datum</th><th>Kanal</th><th>Kunde</th><th>Bestell-Nr.</th><th>Sendung</th><th>Zahlungsart</th><th>Status</th><th>Zahlstatus</th><th class="r">Betrag</th><th>Dokumente</th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table>${list.length > 500 ? '<div class="info">… nur die ersten 500 angezeigt – bitte eingrenzen.</div>' : ''}`;
     $('#s-res').querySelectorAll('button.doc[data-doc]').forEach(b => b.onclick = () => openDoc(Number(b.closest('tr').dataset.id), b.dataset.doc, b));
     $('#s-res').querySelectorAll('button.doc.mail').forEach(b => b.onclick = () => mailDlg(Number(b.closest('tr').dataset.id)));
     $('#s-res').querySelectorAll('button.exp').forEach(b => b.onclick = () => toggleItems(b));
@@ -237,6 +251,14 @@
     }).join('');
     d.querySelector('.items').innerHTML = `<table class="it"><thead><tr><th>Art.-Nr.</th><th>Artikel</th><th class="r">Menge</th><th class="r">Einzel netto</th><th class="r">Einzel brutto</th><th class="r">Rabatt</th><th class="r">Summe brutto</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="6" class="r">Gesamt netto / brutto</td><td class="r"><b>${eur(am.netTotal, cur)} / ${eur(am.invoiceTotal ?? am.grossTotal, cur)}</b></td></tr></tfoot></table>`;
   }
+  const PS = { unpaid: 'Offen', partlyPaid: 'Teilweise', fullyPaid: 'Bezahlt', overpaid: 'Überzahlt' };
+  const psHtml = (o, am) => {
+    if (o.typeId === 7) return '<span class="sm">–</span>';
+    const v = String(prop(o, 4) || ''); if (!v) return '<span class="sm">–</span>';
+    const paid = Number(am.paidAmount) || 0, tot = Number(am.invoiceTotal ?? am.grossTotal) || 0;
+    const t = v === 'partlyPaid' || v === 'overpaid' ? ` title="bezahlt ${eur(paid, am.currency)} von ${eur(tot, am.currency)}"` : '';
+    return `<span class="ps ${esc(v)}"${t}>${esc(PS[v] || v)}</span>${v === 'partlyPaid' ? `<div class="sm">${eur(paid, am.currency)}</div>` : ''}`;
+  };
   function row(o) {
     const bid = ((o.addressRelations || []).find(r => r.typeId == 1) || {}).addressId;
     const rel = (o.addresses || []).find(x => x.id == bid) || (o.addresses || [])[0] || {};
@@ -258,6 +280,7 @@
       <td class="nw">${trackHtml(o)}</td>
       <td class="nw">${esc(payName(Number(prop(o, 3))))}</td>
       <td>${esc(String(o.statusName || ST[o.statusId] || o.statusId))}</td>
+      <td>${psHtml(o, am)}</td>
       <td class="r">${eur(am.invoiceTotal ?? am.grossTotal, am.currency)}</td>
       <td class="nw">${o.typeId === 7 ? '<span class="nodoc">–</span>' : mp ? '<span class="nodoc" title="Rechnung erstellt der Marktplatz">– </span>' : '<button class="doc" data-doc="invoice" title="Rechnung öffnen / drucken">R</button>'}${o.typeId === 7 ? '' : '<button class="doc" data-doc="delivery_note" title="Lieferschein öffnen / drucken">L</button>'}<button class="doc mail" title="E-Mail mit Vorlage senden (z. B. Retourenlink)">✉</button></td>
     </tr>`;
@@ -501,8 +524,9 @@
   $('#s-go').onclick = search;
   $('#s-batch').onclick = batchPdf;
   $('#s-q').onkeydown = e => { if (e.key === 'Enter') search(); };
-  ['#s-time', '#s-ch', '#s-pay', '#s-st'].forEach(s => $(s).onchange = () => { if ($('#s-res').innerHTML) search(); });
+  ['#s-time', '#s-ch', '#s-pay', '#s-st', '#s-ps'].forEach(s => $(s).onchange = () => { if ($('#s-res').innerHTML) search(); });
+  ['#s-a1', '#s-a2'].forEach(s => $(s).onkeydown = e => { if (e.key === 'Enter') search(); });
   ['#s-from', '#s-to'].forEach(s => $(s).onchange = () => { if ($('#s-from').value && $('#s-to').value) search(); });
-  $('#s-clr').onclick = () => { $('#s-q').value = ''; $('#s-time').value = '30'; $('#s-cust').style.display = $('#s-cust2').style.display = 'none'; $('#s-ch').value = ''; $('#s-pay').value = ''; $('#s-st').value = ''; $('#s-res').innerHTML = ''; $('#s-info').textContent = ''; $('#s-batch').style.display = 'none'; $('#s-q').focus(); };
+  $('#s-clr').onclick = () => { $('#s-q').value = ''; $('#s-time').value = '30'; $('#s-cust').style.display = $('#s-cust2').style.display = 'none'; $('#s-ch').value = ''; $('#s-pay').value = ''; $('#s-st').value = ''; $('#s-ps').value = ''; $('#s-a1').value = ''; $('#s-a2').value = ''; $('#s-res').innerHTML = ''; $('#s-info').textContent = ''; $('#s-batch').style.display = 'none'; $('#s-q').focus(); };
   $('#s-q').focus();
 })();
