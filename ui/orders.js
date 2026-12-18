@@ -89,6 +89,7 @@
 #ko th{background:#dfe6ea;text-align:left;padding:5px 6px;white-space:nowrap;font-weight:600;position:sticky;top:0;z-index:1}
 #ko td{padding:5px 6px;border-bottom:1px solid #e6ebee;vertical-align:top}
 #ko tr.grp td{background:#eef3f6;font-weight:700;border-top:2px solid #c9d4da}
+#ko tr.oh td{background:#f6f7f8}#ko tr.oh td:first-child{text-align:center;color:#6b7a86}
 #ko tr.o:hover td{background:#f3f9fc}#ko tr.o.sel td{background:#e3f1ff}
 #ko td.r{text-align:right;white-space:nowrap}#ko td.nw{white-space:nowrap}
 #ko .it{color:#33505e;font-size:12px;line-height:1.25;white-space:nowrap;max-width:560px;overflow:hidden;text-overflow:ellipsis}
@@ -497,7 +498,7 @@ td.n{font-size:12px}td.a,th.a{width:58px;text-align:center;font-size:12px;color:
     const due = hs.filter(o => o._hold && o._hold.iso <= today);
     for (const o of due) {
       try {
-        const to = [4, 5, 5.1].includes(o._hold.prev) ? o._hold.prev : 5;
+        const to = 5; // nach dem Datum immer direkt in „Freigabe Versand“
         await api('/rest/orders/' + o.id, { method: 'PUT', body: JSON.stringify({ statusId: to }) });
         o.statusId = to; o._released = o._hold.d;
         await addNote(o.id, `▶ Zurückstellung beendet (Versand ab ${o._hold.d}) – automatisch wieder freigegeben`);
@@ -547,11 +548,11 @@ td.n{font-size:12px}td.a,th.a{width:58px;text-align:center;font-size:12px;color:
         if (!os.length) body = '<div class="empty">keine Aufträge</div>';
         else {
           const grs = ORDER.filter(g => os.some(o => o._grp === g));
-          body = `<table><thead><tr><th style="width:22px"><input type="checkbox" class="chk" data-all="${b.id}"></th><th>Auftrag</th><th>Extern</th><th>Lieferadresse</th><th>Betrag</th><th>Herkunft</th><th>Versand</th><th title="Rechnung / Lieferschein">Druck</th><th>Artikel</th></tr></thead><tbody>` +
+          body = `<table><thead><tr><th style="width:22px">${b.id == HOLD_ST ? '' : `<input type="checkbox" class="chk" data-all="${b.id}">`}</th><th>Auftrag</th><th>Extern</th><th>Lieferadresse</th><th>Betrag</th><th>Herkunft</th><th>Versand</th><th title="Rechnung / Lieferschein">Druck</th><th>Artikel</th></tr></thead><tbody>` +
             grs.map(g => {
               const list = os.filter(o => o._grp === g).sort((a, c) => b.id == HOLD_ST ? String((a._hold || {}).iso || '9').localeCompare(String((c._hold || {}).iso || '9')) : String(a._date).localeCompare(String(c._date)));
-              return `<tr class="grp"><td><input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}"></td><td colspan="8">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
-                list.map(o => `<tr class="o${SEL.has(o.id) ? ' sel' : ''}${o._err.e.length ? ' bad' : ''}" data-id="${o.id}"><td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>
+              return `<tr class="grp"><td>${b.id == HOLD_ST ? '' : `<input type="checkbox" class="chk" data-grp="${esc(g)}" data-b="${b.id}">`}</td><td colspan="8">${esc(g)} <small style="font-weight:400">(${list.length} Aufträge · ${list.reduce((s, o) => s + o._qty, 0)} Artikel)</small></td></tr>` +
+                list.map(o => `<tr class="${o.statusId == HOLD_ST ? 'oh' : 'o'}${SEL.has(o.id) ? ' sel' : ''}${o._err.e.length ? ' bad' : ''}" data-id="${o.id}">${o.statusId == HOLD_ST ? '<td title="Zurückgestellt – zum Freigeben bitte den Auftrag in Plenty öffnen">🔒</td>' : `<td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>`}
                   <td class="nw"><a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener" title="Auftrag in Plenty öffnen">${o.id}</a>${typeHtml(o)}${o._hold && o.statusId == HOLD_ST ? `<div class="holdb" title="${esc(o._hold.text || '')}">⏸ Versand ab ${esc(o._hold.d)}</div>` : o.statusId == HOLD_ST ? '<div class="holdb">⏸ ohne Datum</div>' : ''}${o._released ? `<div class="relb">▶ wieder freigegeben (war bis ${esc(o._released)})</div>` : ''}</td>
                   <td class="nw">${extCell(o)}</td>
                   <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}${o._po ? `<div class="po" title="PO-Nummer stand in der Lieferadresse – Amazon druckt sie auf die Rechnung">✂ PO entfernt: ${esc(o._po)}</div>` : ''}<div style="font-weight:600">${esc(o._name)}</div><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}${noteHtml(o)}</td>
