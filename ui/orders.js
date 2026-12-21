@@ -72,8 +72,6 @@
 #ko .otype.t5{background:#ffe6cc;color:#8a3d00}#ko .otype.t5 a{color:#8a3d00}
 #ko .holdb{display:inline-block;margin-top:3px;background:#6b7a86;color:#fff;border-radius:4px;padding:2px 7px;font-weight:800;font-size:12px;white-space:nowrap}
 #ko .relb{display:inline-block;margin-top:3px;background:#ffe08a;color:#5a3d00;border-radius:4px;padding:2px 7px;font-weight:800;font-size:12px;white-space:nowrap}
-#ko #ko-pool{position:absolute;right:12px;bottom:12px;background:#2e9a6b;color:#fff;font-weight:800;font-size:13px;padding:8px 18px;border-radius:6px;box-shadow:0 2px 6px rgba(0,0,0,.35)}
-#ko #ko-pool:hover{background:#25835a}
 #ko button.mv5{background:#2e9a6b}#ko button.mv51{background:#d68a00}#ko button.mv4{background:#2e7d9a}
 #ko button:disabled{opacity:.45;cursor:default}
 #ko .chips{flex-basis:100%;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -163,7 +161,6 @@
    <button class="sec" id="ko-reload" title="Zwischenspeicher leeren und alles neu laden">⟳ Neu laden</button>
   </span>
   <div class="chips" id="ko-chips"></div>
-  <button id="ko-pool" title="Plenty-Prozess „Versand“ öffnen und starten – arbeitet alle Aufträge in „Freigabe Versand“ ab (Lieferschein, DHL-Label, Status)">▶ Versand-Pool starten</button>
   <div class="chips" id="ko-kan"></div>
  </header>
  <div class="wrap" id="ko-wrap"></div>
@@ -841,29 +838,6 @@ td.n{font-size:12px}td.a,th.a{width:58px;text-align:center;font-size:12px;color:
   };
   $('#ko-none').onclick = () => { SEL.clear(); render(); };
   // Neu laden = Zwischenspeicher (Versand-/Zahlungsarten, Artikelgruppen, Notizen) leeren und alles frisch holen
-  // Versand-Pool: Plenty-Prozess „Versand“ (Automatisierung → Prozesse) in eigenem Browser-Tab öffnen und dort auf „Start“ klicken
-  let POOL_ID = null, POOL_W = null;
-  $('#ko-pool').onclick = async () => {
-    const n = (SHOWN[5] || ORDERS.filter(o => o.statusId == 5)).length;
-    if (!confirm(`Versand-Pool jetzt starten?\n\n${n} Auftr${n === 1 ? 'ag' : 'äge'} in „Freigabe Versand“ werden von Plenty abgearbeitet (Lieferschein, DHL-Label, Status).`)) return;
-    if (POOL_ID == null) { try { const l = await api('/rest/processes'); const p = (Array.isArray(l) ? l : l.entries || []).find(x => /^\s*versand\s*$/i.test(x.name || '')); POOL_ID = p ? p.id : 3; } catch (e) { POOL_ID = 3; } }
-    // Tab schon offen? Dann nicht neu laden (ein laufender Pool würde sonst abgebrochen), nur nach vorne holen und dort Start drücken
-    const reuse = POOL_W && !POOL_W.closed && (() => { try { return /automation\/processes\/execution/.test(POOL_W.location.pathname); } catch (e) { return false; } })();
-    const w = reuse ? POOL_W : window.open('/plenty/terra/automation/processes/execution/' + POOL_ID, 'keycoonPool');
-    POOL_W = w; if (reuse) w.focus();
-    if (!w) return alert('Popup blockiert – bitte Popups für Plenty erlauben.');
-    // „Start“ im Prozess-Fenster suchen und klicken (max. 40 Sek.); klappt das nicht, bitte dort selbst auf „Start“ drücken
-    const docs = d => { const out = [d]; try { d.querySelectorAll('iframe').forEach(f => { try { if (f.contentDocument) out.push(...docs(f.contentDocument)); } catch (e) {} }); } catch (e) {} return out; };
-    const t0 = Date.now();
-    const tick = () => {
-      if (w.closed || Date.now() - t0 > 40000) return;
-      let hits = [];
-      try { docs(w.document).forEach(d => d.querySelectorAll('button,div,span,td,a').forEach(e => { if (e.offsetParent && e.textContent.trim() === 'Start' && ![...e.children].some(c => c.textContent.trim() === 'Start')) hits.push(e); })); } catch (e) {}
-      if (hits.length === 1) { hits[0].click(); return; }
-      setTimeout(tick, 1000);
-    };
-    setTimeout(tick, reuse ? 300 : 3000);
-  };
   $('#ko-hold').onclick = () => { if (!BUSY) holdOrders().catch(e => { setBusy(false); stat('✖ ' + e.message); }); };
   $('#ko-auto').onclick = async () => { if (BUSY) return; (SEL.size ? [...SEL] : []).forEach(id => delete MANUAL[id]); saveManual(); ORDERS.forEach(o => o._auto = decideShip(o)); await autoShip(); render(); };
   $('#ko-reload').onclick = () => { if (BUSY) return stat('⏳ Erst warten, bis das Verschieben fertig ist.'); ['koMeta', 'koVG2', 'koVG3', 'koNotes'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} }); location.reload(); };
