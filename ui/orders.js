@@ -226,7 +226,7 @@
     });
     ORDERS.forEach(o => o._auto = decideShip(o));
     buildChips(); buildShipBtns(); render(); count();
-    loadNotes(); loadHolds().then(() => stripPO()).then(() => fixHouseNo()).then(autoShip);
+    loadNotes(); loadHolds().then(() => stripPO()).then(() => fixFirm()).then(() => fixHouseNo()).then(autoShip);
     info(`${ORDERS.length} Aufträge · Stand ${new Date().toLocaleTimeString().slice(0, 5)}`);
   }
 
@@ -331,6 +331,33 @@
       if (m) return { ch: { address1: m[2].trim(), address2: m[1].replace(/\s+/g, '') }, why: 'Hausnr. aus Straße' };
     }
     return null;
+  }
+  // Firma steht in Vor-/Nachname (z. B. Amazon B2B: „Julius Kübler Treesense“ + „GmbH“) → ins Firmenfeld schieben
+  const LEGAL = /(^|[\s,&.])(GmbH|mbH|AG|KG|UG|OHG|GbR|e\.\s?V\.?|eV|eG|SE|KGaA|Ltd\.?|Limited|Inc\.?|LLC|S\.?A\.?R\.?L\.?|SARL|SAS|S\.?A\.?|B\.?V\.?|N\.?V\.?|S\.?p\.?A\.?|S\.?r\.?l\.?|sp\.\s?z\s?o\.?o\.?|s\.r\.o\.|Co\.?\s?KG|Stiftung|Landkreis|Kreisverwaltung|Universität|Hochschule|Klinikum|Krankenhaus)($|[\s,.)])/i;
+  function firmFix(a) {
+    const t = v => String(v || '').trim();
+    if (!a || !a.id || t(a.name1)) return null;
+    const full = [t(a.name2), t(a.name3)].filter(Boolean).join(' ');
+    if (!full || !LEGAL.test(full)) return null;
+    return { name1: full.slice(0, 50), name2: '', name3: '' };
+  }
+  async function fixFirm() {
+    const done = new Set(); let ok = 0, n = 0;
+    for (const o of ORDERS) {
+      for (const a of [o._dA, o._bA]) {
+        const ch = firmFix(a); if (!ch) continue;
+        n++;
+        if (!done.has(a.id)) {
+          const body = {}; ADR_KEYS.forEach(k => body[k] = k === 'countryId' ? a[k] : (a[k] ?? '')); Object.assign(body, ch);
+          try { await api('/rest/accounts/addresses/' + a.id, { method: 'PUT', body: JSON.stringify(body) }); done.add(a.id); ok++; } catch (e) { o._firmfix = '✖ ' + e.message; continue; }
+        }
+        (o.addresses || []).filter(x => x.id === a.id).forEach(x => Object.assign(x, ch));
+        o._firmfix = 'Firma aus Namensfeld';
+      }
+      if (o._firmfix && !/^✖/.test(o._firmfix)) { deriveAddr(o); o._err = addrIssues(o); }
+    }
+    if (n) { render(); stat(`🏢 Firmenname bei ${ok} Adresse(n) ins Firmenfeld verschoben`); }
+    return ok;
   }
   async function fixHouseNo() {
     const todo = ORDERS.filter(o => o._err && o._err.e.some(x => /^Hausnr\. steht/.test(x))).map(o => [o, hnFix(o)]).filter(x => x[1]);
@@ -622,7 +649,7 @@ td.n{font-size:12px}td.a,th.a{width:58px;text-align:center;font-size:12px;color:
                 list.map(o => `<tr class="${o.statusId == HOLD_ST ? 'oh' : 'o'}${SEL.has(o.id) ? ' sel' : ''}${o._err.e.length ? ' bad' : ''}" data-id="${o.id}">${o.statusId == HOLD_ST ? '<td title="Zurückgestellt – zum Freigeben bitte den Auftrag in Plenty öffnen">🔒</td>' : `<td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>`}
                   <td class="nw"><a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener" title="Auftrag in Plenty öffnen">${o.id}</a>${typeHtml(o)}${o._hold && o.statusId == HOLD_ST ? `<div class="holdb" title="${esc(o._hold.text || '')}">⏸ Versand ab ${esc(o._hold.d)}</div>` : o.statusId == HOLD_ST ? '<div class="holdb">⏸ ohne Datum</div>' : ''}${o._released ? `<div class="relb">▶ wieder freigegeben (war bis ${esc(o._released)})</div>` : ''}</td>
                   <td class="nw">${extCell(o)}</td>
-                  <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}${o._po ? `<div class="po" title="PO-Nummer stand in der Lieferadresse – Amazon druckt sie auf die Rechnung">✂ PO entfernt: ${esc(o._po)}</div>` : ''}${o._hnfix ? `<div class="po" title="Hausnummer stand an der falschen Stelle – in Plenty korrigiert">🏠 ${esc(o._hnfix)} korrigiert</div>` : ''}<div style="font-weight:600">${esc(o._name)}</div><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>${!o._invoice ? vatHtml(o) : ''}` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}${noteHtml(o)}</td>
+                  <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}${o._po ? `<div class="po" title="PO-Nummer stand in der Lieferadresse – Amazon druckt sie auf die Rechnung">✂ PO entfernt: ${esc(o._po)}</div>` : ''}${o._firmfix ? `<div class="po" title="Firmenname stand in Vor-/Nachname – in Plenty ins Firmenfeld verschoben">🏢 ${esc(o._firmfix)} korrigiert</div>` : ''}${o._hnfix ? `<div class="po" title="Hausnummer stand an der falschen Stelle – in Plenty korrigiert">🏠 ${esc(o._hnfix)} korrigiert</div>` : ''}<div style="font-weight:600">${esc(o._name)}</div><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>${!o._invoice ? vatHtml(o) : ''}` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}${noteHtml(o)}</td>
                   <td class="r">${OTYPE[o.typeId] && !Number(o._sum) ? `<span class="sm" title="${OTYPE[o.typeId]} – ohne Berechnung">${OTYPE[o.typeId]}<br>0,00 €</span>` : eur(o._sum)}</td>
                   <td class="nw">${esc(o._ref)}${o._invoice ? '<div class="red">Rechnung</div>' : ''}</td>
                   <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(o._abroad ? (n === 'Warenpost' ? 'Warenpost International' : /^Paket/i.test(n) ? 'Paket International' : n) : n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select>${autoHtml(o)}</td>
