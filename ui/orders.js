@@ -133,6 +133,7 @@
 #ko .it.ab{color:#b05a00;font-weight:600}
 #ko select.shp{padding:3px 4px;border:1px solid #b9c4ca;border-radius:4px;font:inherit;background:#fff}
 #ko select.shp.wp{background:#fff3c4;border-color:#d6b43a}
+#ko .it.vok{color:#1d6b4a}#ko .it a{color:inherit;text-decoration:underline}
 #ko .po{font-size:11px;background:#e8f5ee;color:#1f7a45;border-radius:3px;padding:1px 5px;display:inline-block;margin-bottom:2px}
 #ko .auto{font-size:11px;margin-top:3px;padding:2px 5px;border-radius:3px;line-height:1.3;white-space:normal;max-width:190px}#ko .auto small{color:#555}
 #ko .auto.kp{background:#fff3c4}#ko .auto.pak{background:#e6eef2}#ko .auto.wpi{background:#e8e1ff}#ko .auto.man{background:#eee;color:#555}#ko .auto.todo{outline:1px solid #d68a00}#ko .auto b{color:#1f7a45}
@@ -364,6 +365,26 @@
     return ok;
   }
 
+  // USt-ID prüfen (offline): Format je EU-Land + Prüfziffer BE/DE/AT/NL; echte Prüfung nur im VIES-Portal
+  const VAT_RE = { AT: /^ATU\d{8}$/, BE: /^BE[01]\d{9}$/, BG: /^BG\d{9,10}$/, CY: /^CY\d{8}[A-Z]$/, CZ: /^CZ\d{8,10}$/, DE: /^DE\d{9}$/, DK: /^DK\d{8}$/, EE: /^EE\d{9}$/, EL: /^EL\d{9}$/, ES: /^ES[0-9A-Z]\d{7}[0-9A-Z]$/, FI: /^FI\d{8}$/, FR: /^FR[0-9A-Z]{2}\d{9}$/, HR: /^HR\d{11}$/, HU: /^HU\d{8}$/, IE: /^IE\d{7}[A-Z]{1,2}$|^IE\d[A-Z+*]\d{5}[A-Z]$/, IT: /^IT\d{11}$/, LT: /^LT(\d{9}|\d{12})$/, LU: /^LU\d{8}$/, LV: /^LV\d{11}$/, MT: /^MT\d{8}$/, NL: /^NL\d{9}B\d{2}$/, PL: /^PL\d{10}$/, PT: /^PT\d{9}$/, RO: /^RO\d{2,10}$/, SE: /^SE\d{12}$/, SI: /^SI\d{8}$/, SK: /^SK\d{10}$/ };
+  function vatCheck(raw) {
+    let v = String(raw || '').toUpperCase().replace(/^(UST|VAT|TVA|BTW|IVA)[-\s.]*(ID(NR)?|NR|NO|N°)?[.:\s]*/i, '').replace(/[\s.\-\/]/g, '');
+    if (v.startsWith('GR')) v = 'EL' + v.slice(2);
+    const cc = v.slice(0, 2), re = VAT_RE[cc];
+    if (!re) return { v, ok: false, msg: 'kein EU-Format' };
+    if (!re.test(v)) return { v, ok: false, msg: 'Format falsch' };
+    const d = v.slice(2);
+    if (cc === 'BE' && 97 - (Number(d.slice(0, 8)) % 97) !== Number(d.slice(8))) return { v, ok: false, msg: 'Prüfziffer falsch' };
+    if (cc === 'DE') { let p = 10; for (let i = 0; i < 8; i++) { let s2 = (Number(d[i]) + p) % 10; if (!s2) s2 = 10; p = (2 * s2) % 11; } if ((11 - p) % 10 !== Number(d[8])) return { v, ok: false, msg: 'Prüfziffer falsch' }; }
+    return { v, ok: true, msg: ['BE', 'DE'].includes(cc) ? 'Format + Prüfziffer ok' : 'Format ok' };
+  }
+  const vatHtml = o => {
+    let raw = o._vat;
+    if (!raw) { const n = (o._notes || []).map(c => String(c.text || '').replace(/<[^>]+>/g, ' ')).join(' '); const m = n.match(/\b(AT\s?U|BE|BG|CY|CZ|DE|DK|EE|EL|GR|ES|FI|FR|HR|HU|IE|IT|LT|LU|LV|MT|NL|PL|PT|RO|SE|SI|SK)[\s.\-]?[0-9A-Z][0-9A-Z.\s\-]{6,16}\b/); raw = m ? m[0] : ''; }
+    if (!raw) return '';
+    const c = vatCheck(raw);
+    return `<div class="it ${c.ok ? 'vok' : 'red'}" title="Offline-Prüfung: ${esc(c.msg)}. Ob die Nummer wirklich gültig ist und zur Firma passt, zeigt nur VIES.">USt-ID: <b>${esc(c.v)}</b>${c.v !== String(raw).trim() ? ` <span class="sm">(stand als „${esc(String(raw).trim())}“)</span>` : ''} ${c.ok ? '✔' : '✖ ' + esc(c.msg)} · <a href="https://ec.europa.eu/taxation_customs/vies/#/vat-validation" target="_blank" rel="noopener" onclick="event.stopPropagation();try{navigator.clipboard.writeText('${esc(c.v.slice(2))}')}catch(e){}" title="VIES öffnen – Nummer (ohne Länderkürzel) wird in die Zwischenablage kopiert">in VIES prüfen ↗</a></div>`;
+  };
   function deriveAddr(o) {
     const adr = t => (o.addresses || []).find(a => a.pivot && a.pivot.typeId == t);
     const bill = adr(1) || {}, a = adr(2) || bill;
@@ -586,10 +607,10 @@ td.n{font-size:12px}td.a,th.a{width:58px;text-align:center;font-size:12px;color:
                 list.map(o => `<tr class="${o.statusId == HOLD_ST ? 'oh' : 'o'}${SEL.has(o.id) ? ' sel' : ''}${o._err.e.length ? ' bad' : ''}" data-id="${o.id}">${o.statusId == HOLD_ST ? '<td title="Zurückgestellt – zum Freigeben bitte den Auftrag in Plenty öffnen">🔒</td>' : `<td><input type="checkbox" class="chk oc" ${SEL.has(o.id) ? 'checked' : ''}></td>`}
                   <td class="nw"><a class="oid" href="/plenty/terra/order/order-ui/${o.id}" target="_blank" rel="noopener" title="Auftrag in Plenty öffnen">${o.id}</a>${typeHtml(o)}${o._hold && o.statusId == HOLD_ST ? `<div class="holdb" title="${esc(o._hold.text || '')}">⏸ Versand ab ${esc(o._hold.d)}</div>` : o.statusId == HOLD_ST ? '<div class="holdb">⏸ ohne Datum</div>' : ''}${o._released ? `<div class="relb">▶ wieder freigegeben (war bis ${esc(o._released)})</div>` : ''}</td>
                   <td class="nw">${extCell(o)}</td>
-                  <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}${o._po ? `<div class="po" title="PO-Nummer stand in der Lieferadresse – Amazon druckt sie auf die Rechnung">✂ PO entfernt: ${esc(o._po)}</div>` : ''}${o._hnfix ? `<div class="po" title="Hausnummer stand an der falschen Stelle – in Plenty korrigiert">🏠 ${esc(o._hnfix)} korrigiert</div>` : ''}<div style="font-weight:600">${esc(o._name)}</div><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}${noteHtml(o)}</td>
+                  <td class="adr"><button class="ed" title="Lieferadresse bearbeiten">✎</button>${o._err.e.length ? `<div class="aerr">ERROR: ${esc(o._err.e.join(' · '))}</div>` : ''}${o._err.w.length ? `<div class="awarn">⚠ ${esc(o._err.w.join(' · '))}</div>` : ''}${o._po ? `<div class="po" title="PO-Nummer stand in der Lieferadresse – Amazon druckt sie auf die Rechnung">✂ PO entfernt: ${esc(o._po)}</div>` : ''}${o._hnfix ? `<div class="po" title="Hausnummer stand an der falschen Stelle – in Plenty korrigiert">🏠 ${esc(o._hnfix)} korrigiert</div>` : ''}<div style="font-weight:600">${esc(o._name)}</div><div class="it">${esc(o._addr)}</div>${o._land ? `<div class="it ab">🌍 ${esc(o._land)}</div>${!o._invoice ? vatHtml(o) : ''}` : ''}${o._invoice ? `<div class="it">✉ ${esc(o._mail || '– keine E-Mail –')}</div><div class="it${o._vat ? '' : ' red'}">USt-ID: ${esc(o._vat || '– fehlt –')}</div>` : ''}${o._bill ? `<div class="it neg">RE: ${esc(o._bill)}</div>` : ''}${noteHtml(o)}</td>
                   <td class="r">${OTYPE[o.typeId] && !Number(o._sum) ? `<span class="sm" title="${OTYPE[o.typeId]} – ohne Berechnung">${OTYPE[o.typeId]}<br>0,00 €</span>` : eur(o._sum)}</td>
                   <td class="nw">${esc(o._ref)}${o._invoice ? '<div class="red">Rechnung</div>' : ''}</td>
-                  <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select>${autoHtml(o)}</td>
+                  <td class="nw"><select class="shp${SHIP[o._shipId] === 'Warenpost' ? ' wp' : ''}">${Object.entries(SHIP).map(([id, n]) => `<option value="${id}"${id === o._shipId ? ' selected' : ''}>${esc(o._abroad ? (n === 'Warenpost' ? 'Warenpost International' : /^Paket/i.test(n) ? 'Paket International' : n) : n)}</option>`).join('')}${SHIP[o._shipId] ? '' : `<option selected value="">– ${esc(o._shipId || 'keins')} –</option>`}</select>${autoHtml(o)}</td>
                   <td class="nw">${/amazon|otto/i.test(o._ref) ? '<span class="nodoc" title="Rechnung erstellt der Marktplatz">–</span>' : '<button class="doc" data-doc="invoice" title="Rechnung öffnen/erstellen">R</button>'}<button class="doc" data-doc="delivery_note" title="Lieferschein öffnen/erstellen">L</button></td>
                   <td>${o._items.map(itemLine).join('')}</td></tr>`).join('');
             }).join('') + '</tbody></table>';
