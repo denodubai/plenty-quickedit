@@ -378,12 +378,27 @@
     if (cc === 'DE') { let p = 10; for (let i = 0; i < 8; i++) { let s2 = (Number(d[i]) + p) % 10; if (!s2) s2 = 10; p = (2 * s2) % 11; } if ((11 - p) % 10 !== Number(d[8])) return { v, ok: false, msg: 'Prüfziffer falsch' }; }
     return { v, ok: true, msg: ['BE', 'DE'].includes(cc) ? 'Format + Prüfziffer ok' : 'Format ok' };
   }
+  // echte Prüfung über Plenty (gleiche Funktion wie „UmStID überprüfen“ im Auftrag → VIES)
+  let VATRES = {}; try { VATRES = JSON.parse(localStorage.koVat || '{}'); } catch (e) {}
+  const VATPEND = new Set();
+  function viesCheck(v) {
+    const c = VATRES[v]; if ((c && Date.now() - c.t < 864e5) || VATPEND.has(v)) return;
+    VATPEND.add(v);
+    api('/rest/orders/vat_numbers/check/', { method: 'POST', body: JSON.stringify({ vatNumber: v }) })
+      .then(r => ({ valid: !!r.valid, name: r.name || '', address: String(r.address || '').replace(/\s*\n\s*/g, ', ') }))
+      .catch(e => ({ valid: false, err: /not valid/i.test(e.message) ? '' : e.message }))
+      .then(r => { VATRES[v] = Object.assign(r, { t: Date.now() }); VATPEND.delete(v); try { localStorage.koVat = JSON.stringify(VATRES); } catch (e) {} render(); });
+  }
   const vatHtml = o => {
     let raw = o._vat;
     if (!raw) { const n = (o._notes || []).map(c => String(c.text || '').replace(/<[^>]+>/g, ' ')).join(' '); const m = n.match(/\b(AT\s?U|BE|BG|CY|CZ|DE|DK|EE|EL|GR|ES|FI|FR|HR|HU|IE|IT|LT|LU|LV|MT|NL|PL|PT|RO|SE|SI|SK)[\s.\-]?[0-9A-Z][0-9A-Z.\s\-]{6,16}\b/); raw = m ? m[0] : ''; }
     if (!raw) return '';
     const c = vatCheck(raw);
-    return `<div class="it ${c.ok ? 'vok' : 'red'}" title="Offline-Prüfung: ${esc(c.msg)}. Ob die Nummer wirklich gültig ist und zur Firma passt, zeigt nur VIES.">USt-ID: <b>${esc(c.v)}</b>${c.v !== String(raw).trim() ? ` <span class="sm">(stand als „${esc(String(raw).trim())}“)</span>` : ''} ${c.ok ? '✔' : '✖ ' + esc(c.msg)} · <a href="https://ec.europa.eu/taxation_customs/vies/#/vat-validation" target="_blank" rel="noopener" onclick="event.stopPropagation();try{navigator.clipboard.writeText('${esc(c.v.slice(2))}')}catch(e){}" title="VIES öffnen – Nummer (ohne Länderkürzel) wird in die Zwischenablage kopiert">in VIES prüfen ↗</a></div>`;
+    if (c.ok) viesCheck(c.v);
+    const vr = VATRES[c.v];
+    const vies = !c.ok ? '' : !vr ? ' · <span class="sm">⏳ VIES …</span>' : vr.err ? ` · <span class="sm">VIES nicht erreichbar</span>` : vr.valid ? ` · <b>✔ gültig (VIES)</b>${vr.name ? ` <span class="sm">${esc(vr.name)}${vr.address ? ', ' + esc(vr.address) : ''}</span>` : ''}` : ' · <b style="color:#c00000">✖ UNGÜLTIG laut VIES – kein Netto!</b>';
+    if (c.ok && vr && !vr.err) return `<div class="it ${vr.valid ? 'vok' : 'red'}" title="Geprüft über Plenty/VIES am ${new Date(vr.t).toLocaleString('de-DE')}">USt-ID: <b>${esc(c.v)}</b>${c.v !== String(raw).trim() ? ` <span class="sm">(stand als „${esc(String(raw).trim())}“)</span>` : ''}${vies}</div>`;
+    return `<div class="it ${c.ok ? 'vok' : 'red'}" title="Offline-Prüfung: ${esc(c.msg)}. Ob die Nummer wirklich gültig ist und zur Firma passt, zeigt nur VIES.">USt-ID: <b>${esc(c.v)}</b>${c.v !== String(raw).trim() ? ` <span class="sm">(stand als „${esc(String(raw).trim())}“)</span>` : ''} ${c.ok ? '✔ Format' : '✖ ' + esc(c.msg)}${vies} · <a href="https://ec.europa.eu/taxation_customs/vies/#/vat-validation" target="_blank" rel="noopener" onclick="event.stopPropagation();try{navigator.clipboard.writeText('${esc(c.v.slice(2))}')}catch(e){}" title="VIES öffnen – Nummer (ohne Länderkürzel) wird in die Zwischenablage kopiert">in VIES prüfen ↗</a></div>`;
   };
   function deriveAddr(o) {
     const adr = t => (o.addresses || []).find(a => a.pivot && a.pivot.typeId == t);
@@ -895,7 +910,7 @@ td.n{font-size:12px}td.a,th.a{width:58px;text-align:center;font-size:12px;color:
   // Neu laden = Zwischenspeicher (Versand-/Zahlungsarten, Artikelgruppen, Notizen) leeren und alles frisch holen
   $('#ko-hold').onclick = () => { if (!BUSY) holdOrders().catch(e => { setBusy(false); stat('✖ ' + e.message); }); };
   $('#ko-auto').onclick = async () => { if (BUSY) return; (SEL.size ? [...SEL] : []).forEach(id => delete MANUAL[id]); saveManual(); ORDERS.forEach(o => o._auto = decideShip(o)); await autoShip(); render(); };
-  $('#ko-reload').onclick = () => { if (BUSY) return stat('⏳ Erst warten, bis das Verschieben fertig ist.'); ['koMeta', 'koVG2', 'koVG3', 'koNotes'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} }); location.reload(); };
+  $('#ko-reload').onclick = () => { if (BUSY) return stat('⏳ Erst warten, bis das Verschieben fertig ist.'); ['koMeta', 'koVG2', 'koVG3', 'koNotes', 'koVat'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} }); location.reload(); };
   let tmr; $('#ko-q').oninput = () => { clearTimeout(tmr); tmr = setTimeout(render, 250); };
   load().catch(e => info('Fehler beim Laden: ' + e.message));
 })();
